@@ -1,0 +1,72 @@
+
+> @agentiam/sdk@0.1.0-alpha.1 test
+> node --experimental-strip-types --test test/*.test.ts
+
+TAP version 13
+# (node:1704) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: RFC7638 thumbprint stable and independent of optional fields
+ok 1 - RFC7638 thumbprint stable and independent of optional fields
+  ---
+  duration_ms: 0.694997
+  type: 'test'
+  ...
+# Subtest: DPoP ES256 raw signature, token hash, URI, unique jti
+ok 2 - DPoP ES256 raw signature, token hash, URI, unique jti
+  ---
+  duration_ms: 1.677738
+  type: 'test'
+  ...
+# Subtest: private_key_jwt RSA verifies and audience correct
+ok 3 - private_key_jwt RSA verifies and audience correct
+  ---
+  duration_ms: 0.937242
+  type: 'test'
+  ...
+# Subtest: TLS and URL restrictions
+ok 4 - TLS and URL restrictions
+  ---
+  duration_ms: 0.346592
+  type: 'test'
+  ...
+# Subtest: encrypted keystore round trip and wrong passphrase
+ok 5 - encrypted keystore round trip and wrong passphrase
+  ---
+  duration_ms: 8.295427
+  type: 'test'
+  ...
+# (node:1705) ExperimentalWarning: Type Stripping is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: actual HTTP client: signed JWT + DPoP, nonce retry and single-flight cache; fresh proof per request
+ok 6 - actual HTTP client: signed JWT + DPoP, nonce retry and single-flight cache; fresh proof per request
+  ---
+  duration_ms: 115.504215
+  type: 'test'
+  ...
+# Subtest: API key uses only Bearer and rejects reserved header overrides
+ok 7 - API key uses only Bearer and rejects reserved header overrides
+  ---
+  duration_ms: 6.043144
+  type: 'test'
+  ...
+# Subtest: reject Bearer downgrade after requesting DPoP
+ok 8 - reject Bearer downgrade after requesting DPoP
+  ---
+  duration_ms: 224.958134
+  type: 'test'
+  ...
+# Subtest: registration challenge: actual dual signatures bind both keys and audience
+ok 9 - registration challenge: actual dual signatures bind both keys and audience
+  ---
+  duration_ms: 197.093103
+  type: 'test'
+  ...
+1..9
+# tests 9
+# suites 0
+# pass 9
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 677.369287

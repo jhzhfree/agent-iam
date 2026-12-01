@@ -1,1 +1,51 @@
-# agent-iam
+# Agent IAM — 0.1.0-alpha.1
+
+通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
+
+**开发验证版本，不是生产发布版。** 本次采用原生 Keycloak 26.8.2 + Java 21 Spring Boot 管理层，Vue 3 / TypeScript 管理台，PostgreSQL 与 Redis。保留 Keycloak 原生协议，不重新实现 OAuth Token Endpoint。不包含现有堡垒机、Octop 或 AKB 私有源码。没有上传或推送任何仓库。
+
+- 中文：[安装、联调和接口手册](docs/zh-CN/quickstart.md)
+- English: [Quick start and limitations](docs/en-US/quickstart.md)
+- [实现差异与验收报告](docs/IMPLEMENTATION_STATUS.md)
+- [原始架构设计](docs/Agent_IAM_MVP_Architecture_V1.0.md)
+- [堡垒机双模式认证设计](docs/Bastion_MCP_Identity_Design_V2.0.md)
+
+## 本地安装（仅开发机）
+
+需要 Docker Engine + Compose v2、Python 3、Node.js >= 22.13。可选 JDK 21 用于本地 SDK 测试。首次镜像构建需要访问 Quay、Docker Hub、Maven Central、npm registry。
+
+```bash
+python3 deploy/init.py
+docker compose up -d --build
+docker compose ps
+```
+
+打开 `http://localhost:5173`，用户名 `operator`，初始密码见生成的私有 `.env` 中 `CONSOLE_PASSWORD`，首次登录修改密码。Keycloak 管理端点 `http://localhost:8080/admin`，控制面 `http://localhost:8081/health`。全部宿主机端口绑定 loopback。此 Compose 不提供 TLS、生产级 Redis ACL、完整运维与高可用；禁止暴露公网或用于真实生产堡垒机。
+
+## 已实际执行的离线测试
+
+```bash
+./tests/run-local.sh
+```
+
+无需 Maven 依赖下载即可编译 Java SDK/Java 8 资源适配器、运行 TypeScript SDK 和 MCP 示例的 mock 测试。Spring 控制面及 Vue 构建、Keycloak / PostgreSQL / Redis / Docker 真实联调尚未运行，必须在有相应环境的机器验收。
+
+## 目录
+
+```text
+control-plane/        Java 21 Spring Boot 控制面及集中验证服务
+console-web/          Vue 3 + TypeScript + vue-i18n
+sdk/java/             Java 21 Agent SDK（源码及已编译 JAR）
+sdk/typescript/       Node 22 TypeScript SDK + CLI / JSON-only STDIO proxy
+resource-security/    Java 8 集中验证适配器（源码及已编译 JAR）
+examples/demo-mcp/    仅模拟资产查询，不执行实际命令
+upstream/             Keycloak 版本锁定及来源
+compose.yaml          本地实验部署
+ deploy/              首次随机秘密及 Realm 初始化
+ tests/               离线测试、真实部署验收清单
+ docs/                设计、安装、差异及测试说明
+```
+
+## 安全与许可证
+
+Keycloak 为 Apache-2.0 上游项目，本次未复制或修改其源文件；使用外部原生发行镜像，参见 https://github.com/keycloak/keycloak/blob/main/LICENSE.txt 。新产品源码的发布许可证由项目所有者决定，当前未擅自指定开源许可证。正式分发前需完成上游及传递依赖 LICENSE/NOTICE、SBOM、镜像扫描、漏洞修复与商标审核。禁止提交 `.env`、`deploy/generated/`、Agent 私钥及注册码。

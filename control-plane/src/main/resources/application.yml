@@ -1,0 +1,25 @@
+server:
+  port: 8081
+  max-http-request-header-size: 32KB
+  error:
+    include-message: never
+spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/agentiam}
+    username: ${DATABASE_USER:agentiam}
+    password: ${DATABASE_PASSWORD}
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: 6379
+  jackson:
+    deserialization:
+      fail-on-trailing-tokens: true
+agentiam:
+  pepper: ${API_KEY_PEPPER}
+  public-base: ${PUBLIC_BASE:http://localhost:8081}
+  keycloak-internal: ${KC_INTERNAL:http://localhost:8080}
+  issuer: ${AGENT_ISSUER:http://localhost:8080/realms/agents}
+  admin-issuer: ${ADMIN_ISSUER:http://localhost:8080/realms/management}
+  provision-secret: ${PROVISION_SECRET}
+  dev-http: ${DEV_HTTP:false}

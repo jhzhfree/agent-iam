@@ -1,0 +1,1 @@
+{"name":"@agentiam/sdk","version":"0.1.0-alpha.1","type":"module","private":true,"scripts":{"test":"node --experimental-strip-types --test test/*.test.ts"},"engines":{"node":">=22.13"}}

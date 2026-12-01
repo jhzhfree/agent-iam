@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Generate local lab credentials and realm imports. Never overwrite existing installation."""
+import json, os, pathlib, secrets
+root=pathlib.Path(__file__).resolve().parent.parent
+out=root/'deploy'/'generated'
+os.umask(0o077)
+if (root/'.env').exists() or out.exists(): raise SystemExit('Already initialized; do not overwrite secrets.')
+out.mkdir(mode=0o700)
+s=lambda: secrets.token_urlsafe(36)
+values={k:s() for k in ['POSTGRES_PASSWORD','KC_DB_PASSWORD','DATABASE_PASSWORD','PROVISION_SECRET','API_KEY_PEPPER','KC_BOOTSTRAP_ADMIN_PASSWORD','CONSOLE_PASSWORD']}
+values['KC_BOOTSTRAP_ADMIN_USERNAME']='bootstrap-admin'
+values['KEYCLOAK_VERSION']='26.8.2'
+(root/'.env').write_text('\n'.join(f'{k}={v}' for k,v in values.items())+'\n')
+base={'enabled':True,'sslRequired':'none','internationalizationEnabled':True,'supportedLocales':['en','zh-CN'],'defaultLocale':'en','registrationAllowed':False,'accessTokenLifespan':300,'bruteForceProtected':True}
+agent={**base,'realm':'agents','clients':[{'clientId':'agentiam-provisioner','enabled':True,'protocol':'openid-connect','publicClient':False,'secret':values['PROVISION_SECRET'],'serviceAccountsEnabled':True,'standardFlowEnabled':False,'directAccessGrantsEnabled':False,'implicitFlowEnabled':False,'fullScopeAllowed':True}], 'users':[{'username':'service-account-agentiam-provisioner','enabled':True,'serviceAccountClientId':'agentiam-provisioner','clientRoles':{'realm-management':['manage-clients','view-users','query-users','view-clients']}}]}
+admin={**base,'realm':'management','roles':{'realm':[{'name':'platform-admin'}]},'clients':[{'clientId':'agentiam-console','enabled':True,'protocol':'openid-connect','publicClient':True,'standardFlowEnabled':True,'directAccessGrantsEnabled':False,'implicitFlowEnabled':False,'redirectUris':['http://localhost:5173/*'],'webOrigins':['http://localhost:5173'],'attributes':{'pkce.code.challenge.method':'S256'},'protocolMappers':[{'name':'control-audience','protocol':'openid-connect','protocolMapper':'oidc-audience-mapper','config':{'included.custom.audience':'agentiam-control','access.token.claim':'true','id.token.claim':'false'}}]}], 'users':[{'username':'operator','enabled':True,'credentials':[{'type':'password','value':values['CONSOLE_PASSWORD'],'temporary':True}],'realmRoles':['platform-admin']}]}
+(out/'agents-realm.json').write_text(json.dumps(agent,indent=2))
+(out/'management-realm.json').write_text(json.dumps(admin,indent=2))
+# Keycloak container runs non-root; copy to its private image/build context via init entrypoint volume permissions.
+for p in out.glob('*.json'): p.chmod(0o644)
+# directory traversal needed by container UID; host file secrets still protected by parent project's access controls.
+out.chmod(0o700)
+print('Initialized local lab. Console username: operator. Password: CONSOLE_PASSWORD in .env. Keep .env and deploy/generated private. Never commit them.')
