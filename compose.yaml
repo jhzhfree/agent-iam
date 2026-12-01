@@ -1,0 +1,67 @@
+# LOCAL DEVELOPMENT ONLY. Production needs HTTPS, secret store, ACLs, hardening and verification.
+services:
+  postgres:
+    image: postgres:17.6
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/init.py}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?required}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -d agentiam']
+      interval: 5s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7.4.5-alpine
+    command: [redis-server, --appendonly, 'yes']
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  keycloak:
+    image: quay.io/keycloak/keycloak:${KEYCLOAK_VERSION:-26.8.2}
+    command: [start-dev, --import-realm, '--hostname=http://localhost:8080', '--hostname-backchannel-dynamic=true']
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?required}
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:?required}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:?required}
+    ports: ['127.0.0.1:8080:8080']
+    volumes:
+      - ./deploy/generated/agents-realm.json:/opt/keycloak/data/import/agents-realm.json:ro
+      - ./deploy/generated/management-realm.json:/opt/keycloak/data/import/management-realm.json:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+  control-plane:
+    build: ./control-plane
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/agentiam
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?required}
+      REDIS_HOST: redis
+      KC_INTERNAL: http://keycloak:8080
+      AGENT_ISSUER: http://localhost:8080/realms/agents
+      ADMIN_ISSUER: http://localhost:8080/realms/management
+      PUBLIC_BASE: http://localhost:8081
+      API_KEY_PEPPER: ${API_KEY_PEPPER:?required}
+      PROVISION_SECRET: ${PROVISION_SECRET:?required}
+      DEV_HTTP: 'true'
+    ports: ['127.0.0.1:8081:8081']
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      keycloak: {condition: service_started}
+  console:
+    build: ./console-web
+    ports: ['127.0.0.1:5173:80']
+    depends_on: [control-plane]
+volumes:
+  pgdata:
+  redisdata:

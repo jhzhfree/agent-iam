@@ -1,0 +1,1 @@
+PASS: Java 21 Agent SDK compilation; RSA/ES256 signature, JWK thumbprint, SHA-256, URL policy (fixture codec)

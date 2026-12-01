@@ -1,0 +1,9 @@
+.env
+deploy/generated/
+node_modules/
+**/target/
+**/dist/
+*.p12
+*.pem
+identity.json
+*.log

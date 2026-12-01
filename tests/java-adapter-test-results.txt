@@ -1,0 +1,1 @@
+PASS: Java 8 adapter: identity, scope, DPoP requirement, scheme/URI rejection, fail closed (mock verifier)

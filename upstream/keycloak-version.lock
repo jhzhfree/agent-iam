@@ -1,0 +1,6 @@
+version=26.8.2
+image=quay.io/keycloak/keycloak:26.8.2
+source=https://github.com/keycloak/keycloak
+release=https://www.keycloak.org/2026/11/keycloak-2682-released
+# No copied or modified upstream core files. Native distribution and Admin REST integration.
+# Resolve and lock OCI digest in deployment environment after successful P0 integration.
