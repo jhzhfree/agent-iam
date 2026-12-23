@@ -32,9 +32,10 @@ const akb=process.env.LAB_AKB_DIR
 if(akb)assert.ok(process.env.LAB_OCTOP)
 const passagePolicy=enabled=>manage('applications/'+app.id+'/gateway-access/proxy:mcp:passages','PUT',{enabled,require_dpop:true})
 const policy=enabled=>manage('applications/'+app.id+'/gateway-access/'+scope,'PUT',{enabled,require_dpop:true})
-await manage('agents/'+agent.id+'/bindings/'+app.id,'PUT',{local_subject:'analyst',scopes:scope+' proxy:mcp:ticket'+(akb?' proxy:mcp:passages':'')})
+await manage('agents/'+agent.id+'/bindings/'+app.id,'PUT',{local_subject:'analyst',scopes:scope+' proxy:mcp:ticket proxy:agent:research'+(akb?' proxy:mcp:passages':'')})
 await manage('applications/'+app.id+'/gateway-access/proxy:mcp:ticket','PUT',{enabled:true,require_dpop:true})
 if(akb)await passagePolicy(true)
+await manage('applications/'+app.id+'/gateway-access/proxy:agent:research','PUT',{enabled:true,require_dpop:true})
 await policy(true)
 const invite=await manage('enrollments','POST',{agent_id:agent.id,app_id:app.id})
 const keys=generateKeys()
@@ -74,7 +75,10 @@ analyst.agent_id=agent.id
 analyst.application_id=app.id
 const routes=load('registry')
 routes.app_id=app.id
-routes.routes=routes.routes.filter(route=>route.kind==='llm')
+routes.routes=routes.routes.filter(route=>route.kind==='llm'||route.kind==='agent')
+const research=routes.routes.find(route=>route.kind==='agent')
+research.caller_agent_id=agent.id
+let delegated=0
 const liveEAC=process.env.LAB_EAC_ORIGIN
 if(liveEAC)assert.match(liveEAC,/^http:\/\/127\.0\.0\.1:\d+$/)
 const upstreamKey=randomBytes(24).toString('base64url')
@@ -102,6 +106,12 @@ const fixture=createServer(async(req,res)=>{
     assert.ok(savedKey && savedKey===req.headers['idempotency-key'])
     return res.end(JSON.stringify({status:'SUCCESS',invocationId:'a'.repeat(48)}))
   }
+  if(req.url==='/agent'){
+    const message=JSON.parse(raw)
+    assert.equal(message.method,'message/send')
+    delegated++
+    return res.end(JSON.stringify({jsonrpc:'2.0',id:message.id,result:{parts:[{kind:'text',text:'complete'}]}}))
+  }
   assert.equal(JSON.parse(raw).model,'fixture')
   calls++
   res.setHeader('content-type','application/json')
@@ -110,6 +120,7 @@ const fixture=createServer(async(req,res)=>{
 fixture.listen(0,'127.0.0.1')
 await once(fixture,'listening')
 routes.routes[0].endpoint='http://127.0.0.1:'+fixture.address().port+'/llm'
+research.endpoint='http://127.0.0.1:'+fixture.address().port+'/agent'
 ticket.endpoint=liveEAC || 'http://127.0.0.1:'+fixture.address().port
 const tlsDir=dir+'/tls/'
 const tls={ca:readFileSync(tlsDir+'ca.crt'),cert:readFileSync(tlsDir+'analyst.crt'),key:readFileSync(tlsDir+'analyst.key')}
@@ -183,7 +194,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   if(octop)job.execution_id=approval.execution_id
   assert.equal(approval.decision,'APPROVAL')
   assert.equal(writes,0)
-  await new Promise((resolve,reject)=>{
+  const approve=approval=>new Promise((resolve,reject)=>{
     const req=request(resource.replace('/proxy','/approvals/'+approval.approval_id+'/approve'),{
       method:'POST',ca:tls.ca,cert:readFileSync(tlsDir+'reviewer.crt'),key:readFileSync(tlsDir+'reviewer.key'),
       headers:{'Content-Type':'application/json','X-Security-Request':'1'}},res=>{
@@ -193,6 +204,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
     req.on('error',reject)
     req.end('{}')
   })
+  await approve(approval)
   const lost=octop?await step('resume',approval.approval_id):await invokeProxy(client,tls,{...job,approval_id:approval.approval_id})
   assert.equal(lost.business_status,'UNKNOWN')
   if(!liveEAC && !octop)assert.equal(lost.decision_id,savedKey)
@@ -221,6 +233,27 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
         assert.doesNotMatch(await page.locator('#rows').innerText(),/synthetic-only|open service desk/)
         console.log('Reviewer audit reason filter passed')
       }
+      const task=async()=>{
+        const input={tool_id:'research',execution_id:randomUUID(),text:'review maintenance'}
+        const pending=await invokeProxy(client,tls,input)
+        assert.equal(pending.decision,'APPROVAL')
+        await approve(pending)
+        return ()=>invokeProxy(client,tls,{...input,approval_id:pending.approval_id})
+      }
+      const prior=await task()
+      await page.locator('[data-page=controls]').click()
+      const route=page.locator('#routeRows tr').filter({hasText:'proxy:agent:research'})
+      page.on('dialog',dialog=>dialog.accept())
+      await route.getByText('停用',{exact:true}).click()
+      await route.getByText('已停用',{exact:true}).waitFor()
+      assert.equal((await prior()).reason,'ROUTE_PAUSED')
+      await route.getByText('恢复',{exact:true}).click()
+      await route.getByText('启用中',{exact:true}).waitFor()
+      assert.equal((await prior()).decision,'BLOCK')
+      assert.equal(delegated,0)
+      assert.equal((await (await task())()).output,'complete')
+      assert.equal(delegated,1)
+      console.log('DPoP delegation, pause, resume and approval invalidation passed')
       console.log('Octop restart and reviewer console passed')
     }finally{await browser.close()}
   }
