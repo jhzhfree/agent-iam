@@ -3,7 +3,7 @@ import {readFileSync,writeFileSync,existsSync} from 'node:fs'
 import {randomUUID,randomBytes} from 'node:crypto'
 import {request} from 'node:https'
 import {login} from './lab-login.mjs'
-import {AgentClient,enroll,generateKeys,proof} from '../sdk/typescript/src/index.ts'
+import {AgentClient,enroll,generateKeys,proof,saveIdentity} from '../sdk/typescript/src/index.ts'
 
 const {LAB_DIR:dir,GATEWAY_DIR:gateway}=process.env
 const {chromium}=await import(gateway+'/web/node_modules/playwright/index.mjs')
@@ -130,7 +130,26 @@ try{
   await policy(true)
   assert.equal((await invoke()).output,'accepted')
   const job={tool_id:'ticket',execution_id:randomUUID(),arguments:{title:'maintenance'}}
-  const approval=await invokeProxy(client,tls,job)
+  // Optional Octop lab executes each step in a separate Python process.
+  const octop=process.env.LAB_OCTOP
+  const password=randomBytes(24).toString('hex')
+  const identityFile=dir+'/octop.json'
+  if(octop)saveIdentity(identityFile,identity,keys,password)
+  function step(action,id=''){
+    const out=execFileSync(octop+'/.venv/bin/python',['-c',`
+import asyncio,sys
+from langchain_core.runnables.config import set_config_context
+from main import maintenance_ticket
+with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"maintenance-1"}}) as ctx:
+    print(ctx.run(asyncio.run,maintenance_ticket(sys.argv[1],sys.argv[2])))
+`,action,id],{cwd:octop+'/plugins/governed-operations',encoding:'utf8',env:{
+        PATH:process.env.PATH,OPS_AGENT:'lab',OPS_USER:'7',OPS_IDENTITY:identityFile,
+        OPS_PASSWORD:password,OPS_SDK:process.cwd()+'/sdk/typescript/src',OPS_DEV:'true',
+        OPS_CA:tlsDir+'ca.crt',OPS_CERT:tlsDir+'analyst.crt',OPS_KEY:tlsDir+'analyst.key'}})
+    return JSON.parse(out)
+  }
+  const approval=octop?step('request'):await invokeProxy(client,tls,job)
+  if(octop)job.execution_id=approval.execution_id
   assert.equal(approval.decision,'APPROVAL')
   assert.equal(writes,0)
   await new Promise((resolve,reject)=>{
@@ -143,11 +162,30 @@ try{
     req.on('error',reject)
     req.end('{}')
   })
-  const lost=await invokeProxy(client,tls,{...job,approval_id:approval.approval_id})
+  const lost=octop?step('resume',approval.approval_id):await invokeProxy(client,tls,{...job,approval_id:approval.approval_id})
   assert.equal(lost.business_status,'UNKNOWN')
-  if(!liveEAC)assert.equal(lost.decision_id,savedKey)
+  if(!liveEAC && !octop)assert.equal(lost.decision_id,savedKey)
   const check=()=>invokeProxy(client,tls,{tool_id:'ticket',execution_id:job.execution_id,operation:'status'})
-  assert.equal((await check()).business_status,'SUCCESS')
+  assert.equal((octop?step('status'):await check()).business_status,'SUCCESS')
+  if(octop){
+    assert.equal(lost.execution_id,job.execution_id)
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+    try{
+      const origin=new URL(resource).origin
+      const page=await browser.newPage({ignoreHTTPSErrors:true,clientCertificates:[
+        {origin,certPath:tlsDir+'reviewer.crt',keyPath:tlsDir+'reviewer.key'}]})
+      await page.goto(origin)
+      await page.locator('[data-page=ledger]').click()
+      const row=page.locator('#receipts tr').filter({hasText:job.execution_id})
+      await row.waitFor()
+      assert.match(await row.innerText(),/SUCCESS/)
+      await page.selectOption('#filter','open')
+      assert.equal(await row.count(),0)
+      await page.selectOption('#filter','done')
+      assert.equal(await row.count(),1)
+      console.log('Octop restart and reviewer console passed')
+    }finally{await browser.close()}
+  }
   assert.equal(writes,liveEAC?0:1)
   console.log('Approved write and lost receipt recovery passed')
   const revoked=await manage('agents/'+agent.id+'/revoke-credentials','POST')

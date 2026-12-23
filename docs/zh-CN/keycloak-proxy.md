@@ -54,3 +54,9 @@ if (result.decision === 'RECEIPT' && result.business_status === 'SUCCESS') {
 ```
 
 SDK 只返回经过校验的回执字段。调用者需处理 RECEIPT 联合类型和 403、404、502、503 异常。撤权后查单也会被拒绝，请转授权人员核账。
+
+## Octop 与审批台账联调
+
+先准备同级 Octop 工程的 .venv、Node 24 和插件目录 plugins/governed-operations。设置 LAB_OCTOP 为该可信工程的绝对路径，再执行 tests/run-keycloak-proxy.sh。也可以从 EAC 的 TestLostReceiptRecovery 同时设置 LAB_OCTOP 与 EAC_IAM_LAB，验证真实 EAC 运行时。测试将运行指定路径中的代码，使用临时身份及自签证书，请在隔离环境运行。
+
+实验在三个独立 Python 进程中注入相同的 LangGraph 运行上下文。插件分别申请、兑换、查询，TypeScript SDK 每次从加密身份文件加载密钥。最后用 Chromium 审批员证书检查台账的成功行以及未完结、成功筛选。仅实验浏览器信任临时自签服务，SDK 使用测试 CA 验证网关。该测试未启动完整 Octop 对话界面或真实 LLM。
