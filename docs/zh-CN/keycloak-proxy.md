@@ -37,3 +37,20 @@ if (result.decision === 'ALLOW') console.log(result.output)
 ```
 
 APPROVAL 时保存原始调用，批准后使用相同执行号、原参数及 approval_id 再次调用。网络异常或执行结果不明时先核对业务结果。SDK 不跟随重定向、不自动重试。测试 CA 与管理口令不得用于生产。
+
+## 工单审批与查单
+
+实验绑定增加 proxy:mcp:ticket，独立于 proxy:llm:chat 授权。网关使用另一套 EAC 设备凭证签名。默认脚本模拟 EAC 的 HTTP 响应。要验证 EAC 自身的 DPoP、审批和持久化，请从同级 eac 工程按 docs/gateway-receipt.md 运行跨仓库测试。
+
+应用先保存稳定执行号。首次调用返回 APPROVAL 后等待独立审批，通过后仅提交一次原请求及 approval_id。遇到回执丢失、超时或处理中，使用原执行号查询。
+
+```ts
+const result = await invokeProxy(client, tls, {
+  tool_id: 'ticket', execution_id: savedExecution, operation: 'status'
+})
+if (result.decision === 'RECEIPT' && result.business_status === 'SUCCESS') {
+  await markCompleted(savedExecution, result.invocation_id)
+}
+```
+
+SDK 只返回经过校验的回执字段。调用者需处理 RECEIPT 联合类型和 403、404、502、503 异常。撤权后查单也会被拒绝，请转授权人员核账。

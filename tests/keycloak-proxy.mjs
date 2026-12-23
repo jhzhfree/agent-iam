@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync,writeFileSync,existsSync} from 'node:fs'
 import {randomUUID,randomBytes} from 'node:crypto'
+import {request} from 'node:https'
 import {login} from './lab-login.mjs'
 import {AgentClient,enroll,generateKeys,proof} from '../sdk/typescript/src/index.ts'
 
@@ -28,7 +29,8 @@ async function provision(){
 }
 const {agent,app}=await provision()
 const policy=enabled=>manage('applications/'+app.id+'/gateway-access/'+scope,'PUT',{enabled,require_dpop:true})
-await manage('agents/'+agent.id+'/bindings/'+app.id,'PUT',{local_subject:'analyst',scopes:scope})
+await manage('agents/'+agent.id+'/bindings/'+app.id,'PUT',{local_subject:'analyst',scopes:scope+' proxy:mcp:ticket'})
+await manage('applications/'+app.id+'/gateway-access/proxy:mcp:ticket','PUT',{enabled:true,require_dpop:true})
 await policy(true)
 const invite=await manage('enrollments','POST',{agent_id:agent.id,app_id:app.id})
 const keys=generateKeys()
@@ -68,13 +70,33 @@ analyst.application_id=app.id
 const routes=load('registry')
 routes.app_id=app.id
 routes.routes=routes.routes.filter(route=>route.kind==='llm')
+const liveEAC=process.env.LAB_EAC_ORIGIN
+if(liveEAC)assert.match(liveEAC,/^http:\/\/127\.0\.0\.1:\d+$/)
 const upstreamKey=randomBytes(24).toString('base64url')
+analyst.tools.push(...load('eac-proxy-policy')['spiffe://demo.local/analyst'].tools)
+const ticket=load('eac-registry').routes[0]
+ticket.eac.agent_id=agent.id
+routes.routes.push(ticket)
+let writes=0, savedKey
 let calls=0
 const fixture=createServer(async(req,res)=>{
-  assert.equal(req.headers.authorization==='Bearer '+upstreamKey,true)
-  assert.ok(!req.headers.dpop && !req.headers['x-app-secret'])
+  const tool=req.url.startsWith('/v1/')
+  assert.ok(req.headers.authorization===(tool?'DPoP ':'Bearer ')+upstreamKey)
+  assert.ok(Boolean(req.headers.dpop)===tool && !req.headers['x-app-secret'])
   let raw=''
   for await (const part of req) raw+=part
+  if(req.url==='/v1/call/desk/submit'){
+    assert.equal(req.method,'POST')
+    assert.deepEqual(JSON.parse(raw),{title:'maintenance'})
+    savedKey=req.headers['idempotency-key']
+    writes++
+    return res.destroy()
+  }
+  if(req.url==='/v1/receipt/desk/submit'){
+    assert.equal(req.method,'GET')
+    assert.ok(savedKey && savedKey===req.headers['idempotency-key'])
+    return res.end(JSON.stringify({status:'SUCCESS',invocationId:'a'.repeat(48)}))
+  }
   assert.equal(JSON.parse(raw).model,'fixture')
   calls++
   res.setHeader('content-type','application/json')
@@ -83,12 +105,14 @@ const fixture=createServer(async(req,res)=>{
 fixture.listen(0,'127.0.0.1')
 await once(fixture,'listening')
 routes.routes[0].endpoint='http://127.0.0.1:'+fixture.address().port+'/llm'
+ticket.endpoint=liveEAC || 'http://127.0.0.1:'+fixture.address().port
 const tlsDir=dir+'/tls/'
 const tls={ca:readFileSync(tlsDir+'ca.crt'),cert:readFileSync(tlsDir+'analyst.crt'),key:readFileSync(tlsDir+'analyst.key')}
 const env={PATH:process.env.PATH,AIGW_DATABASE_URL:process.env.AIGW_DATABASE_URL,
   SEC_CLIENT_CA:tlsDir+'ca.crt',SEC_CERT:tlsDir+'server.crt',SEC_KEY:tlsDir+'server.key',
   SEC_POLICY:dir+'/policy.json',SEC_REGISTRY:dir+'/registry.json',SEC_IAM_SECRET:app.verifier_secret,
-  SEC_LISTEN:'127.0.0.1:18443',SEC_UPSTREAM_LAB:upstreamKey}
+  SEC_LISTEN:'127.0.0.1:18443',SEC_UPSTREAM_LAB:upstreamKey,SEC_UPSTREAM_EAC:liveEAC?process.env.LAB_EAC_TOKEN:upstreamKey,
+  SEC_UPSTREAM_EAC_DPOP_SEED:liveEAC?process.env.LAB_EAC_SEED:randomBytes(32).toString('hex')}
 writeFileSync(env.SEC_POLICY,JSON.stringify(mapping))
 writeFileSync(env.SEC_REGISTRY,JSON.stringify(routes))
 execFileSync(dir+'/guardrails',['migrate'],{env})
@@ -105,10 +129,32 @@ try{
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await policy(true)
   assert.equal((await invoke()).output,'accepted')
+  const job={tool_id:'ticket',execution_id:randomUUID(),arguments:{title:'maintenance'}}
+  const approval=await invokeProxy(client,tls,job)
+  assert.equal(approval.decision,'APPROVAL')
+  assert.equal(writes,0)
+  await new Promise((resolve,reject)=>{
+    const req=request(resource.replace('/proxy','/approvals/'+approval.approval_id+'/approve'),{
+      method:'POST',ca:tls.ca,cert:readFileSync(tlsDir+'reviewer.crt'),key:readFileSync(tlsDir+'reviewer.key'),
+      headers:{'Content-Type':'application/json','X-Security-Request':'1'}},res=>{
+        res.resume()
+        res.statusCode===200?resolve():reject(Error('Approval HTTP '+res.statusCode))
+      })
+    req.on('error',reject)
+    req.end('{}')
+  })
+  const lost=await invokeProxy(client,tls,{...job,approval_id:approval.approval_id})
+  assert.equal(lost.business_status,'UNKNOWN')
+  if(!liveEAC)assert.equal(lost.decision_id,savedKey)
+  const check=()=>invokeProxy(client,tls,{tool_id:'ticket',execution_id:job.execution_id,operation:'status'})
+  assert.equal((await check()).business_status,'SUCCESS')
+  assert.equal(writes,liveEAC?0:1)
+  console.log('Approved write and lost receipt recovery passed')
   const revoked=await manage('agents/'+agent.id+'/revoke-credentials','POST')
   assert.equal(revoked.keycloak_sync,'OK')
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await assert.rejects(new AgentClient(identity,keys,true).token(),/Token request failed 40[01]/)
+  await assert.rejects(check,/Proxy HTTP 403/)
   assert.equal(calls,2)
   console.log('mTLS, live authorization, revocation and Keycloak client disable passed')
 }finally{

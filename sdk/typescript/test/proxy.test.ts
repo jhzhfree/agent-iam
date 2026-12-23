@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {AgentClient,generateKeys} from '../src/index.ts'
-import {invokeProxy} from '../src/proxy.ts'
+import {invokeProxy,parseBusinessReceipt} from '../src/proxy.ts'
 
 const keys=generateKeys()
 const tls={ca:Buffer.alloc(0),key:Buffer.alloc(0),cert:Buffer.alloc(0)}
@@ -20,4 +20,13 @@ test('proxy rejects insecure or unrelated audiences before token acquisition',as
 test('proxy bounds encoded bytes before sending secrets',async()=>{
   const c=client('https://gateway.invalid/api/v1/security/proxy')
   await assert.rejects(invokeProxy(c,tls,{...call,text:'测'.repeat(22000)}),/request too large/)
+})
+
+test('receipt binds execution, validates status and drops upstream data',()=>{
+  const d={decision:'RECEIPT',decision_id:'decision',execution_id:'job',
+    invocation_id:'a'.repeat(48),business_status:'SUCCESS'}
+  assert.deepEqual(parseBusinessReceipt({...d,secret:'private'},'job'),d)
+  for(const patch of [{execution_id:'other'},{business_status:'OK'},{invocation_id:''},{decision:'ALLOW'}])
+    assert.throws(()=>parseBusinessReceipt({...d,...patch},'job'),/Invalid business receipt/)
+  assert.equal(parseBusinessReceipt({...d,business_status:'UNKNOWN',invocation_id:''},'job').business_status,'UNKNOWN')
 })

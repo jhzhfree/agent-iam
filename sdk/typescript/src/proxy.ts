@@ -5,10 +5,36 @@ export type ProxyCertificate = { cert: Buffer; key: Buffer; ca: Buffer }
 export type Invocation = {
   tool_id: string
   execution_id: string
-  approval_id?: string
-} & ({ text: string; arguments?: never } | { text?: never; arguments: Record<string,string> })
+} & (
+  | {operation:'status'; approval_id?:never; text?:never; arguments?:never}
+  | {operation?:never; approval_id?:string; text:string; arguments?:never}
+  | {operation?:never; approval_id?:string; text?:never; arguments:Record<string,string>}
+)
+
+const statuses = ['UNKNOWN','PENDING_APPROVAL','QUEUED','LEASED','DISPATCHING','RUNNING',
+  'SUCCESS','FAILED','DENIED','REJECTED','CANCELLED','EXPIRED'] as const
+
+export type BusinessReceipt = {
+  decision:'RECEIPT'
+  decision_id:string
+  execution_id:string
+  invocation_id:string
+  business_status:typeof statuses[number]
+}
+
+export function parseBusinessReceipt(value:unknown, execution:string):BusinessReceipt {
+  const d=value as Partial<BusinessReceipt> | null
+  if(d?.decision!=='RECEIPT' || !execution || d.execution_id!==execution ||
+    typeof d.decision_id!=='string' || !d.decision_id || !d.business_status ||
+    !statuses.includes(d.business_status) || typeof d.invocation_id!=='string' ||
+    (!/^[a-f0-9]{48}$/.test(d.invocation_id) && !(d.business_status==='UNKNOWN' && d.invocation_id==='')))
+    throw Error('Invalid business receipt')
+  return {decision:'RECEIPT',decision_id:d.decision_id,execution_id:execution,
+    invocation_id:d.invocation_id,business_status:d.business_status}
+}
 
 export type ProxyDecision =
+  | BusinessReceipt
   | {decision:'ALLOW'; decision_id:string; output:string}
   | {decision:'BLOCK'; decision_id:string; reason:string}
   | {decision:'APPROVAL'; decision_id:string; approval_id:string}
@@ -46,6 +72,7 @@ export async function invokeProxy(client:AgentClient, tls:ProxyCertificate, call
       res.on('end',()=>{
         try{
           const d=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          if(d.decision==='RECEIPT' || call.operation==='status') return resolve(parseBusinessReceipt(d,call.execution_id))
           if(typeof d.decision_id==='string' && d.decision_id){
             const decision_id=d.decision_id
             if(d.decision==='ALLOW' && typeof d.output==='string')return resolve({decision:'ALLOW',decision_id,output:d.output})
