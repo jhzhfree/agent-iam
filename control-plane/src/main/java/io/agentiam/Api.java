@@ -31,7 +31,7 @@ import java.util.*;
  String digest(String value){return Crypto.hmac(s.pepper,value);}
  static String name(Map<?,?> m){String n=str(m,"name");if(n.length()>128)throw bad();return n;}
  String resource(Map<?,?> m){String r=str(m,"resource");URI u=URI.create(r);if(u.getHost()==null||!u.getHost().equals(u.getHost().toLowerCase(Locale.ROOT))||u.getRawPath()==null||u.getRawPath().isEmpty()||!u.normalize().equals(u)||u.getPort()==80&&"http".equals(u.getScheme())||u.getPort()==443&&"https".equals(u.getScheme())||u.getRawQuery()!=null||u.getRawFragment()!=null||u.getRawUserInfo()!=null||(!"https".equals(u.getScheme())&&!(s.devHttp&&"http".equals(u.getScheme()))))throw bad();return r;}
- Map<String,Object> grant(UUID a,UUID app,String type){var row=one("SELECT b.local_subject,b.scopes,b.binding_epoch,a.mode agent_mode,p.mode app_mode,p.resource FROM binding b JOIN agent a ON a.id=b.agent_id JOIN application p ON p.id=b.app_id WHERE b.agent_id=? AND b.app_id=? AND b.enabled AND a.enabled AND p.enabled",a,app);if(!allows(row.get("agent_mode"),type)||!allows(row.get("app_mode"),type))throw denied();return row;}
+ Map<String,Object> grant(UUID a,UUID app,String type){var row=one("SELECT b.local_subject,b.scopes,b.binding_epoch,a.mode agent_mode,p.mode app_mode,p.resource FROM binding b JOIN agent a ON a.id=b.agent_id JOIN application p ON p.id=b.app_id WHERE b.agent_id=? AND b.app_id=? AND b.enabled AND (b.valid_until IS NULL OR b.valid_until>now()) AND a.enabled AND p.enabled",a,app);if(!allows(row.get("agent_mode"),type)||!allows(row.get("app_mode"),type))throw denied();return row;}
  @GetMapping("/health") Map<String,Object> health(){return Map.of("status","UP");}
  @GetMapping("/api/v1/admin/agents") Object agents(){return db.queryForList("SELECT id,name,enabled,mode,created_at FROM agent ORDER BY created_at DESC LIMIT 100");}
  @PostMapping("/api/v1/admin/agents") Object createAgent(@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){UUID id=UUID.randomUUID();db.update("INSERT INTO agent(id,name,mode) VALUES(?,?,?)",id,name(m),mode(m));audit("AGENT_CREATED",admin.getSubject(),id.toString());return Map.of("id",id);}
@@ -49,7 +49,7 @@ import java.util.*;
   boolean synced=true;for(var row:clients){try{kc.disable((String)row.get("kc_id"));}catch(Exception ex){synced=false;}}
   audit("BINDING_REVOKED",admin.getSubject(),agent+":"+app);return Map.of("status","REVOKED","keycloak_sync",synced?"OK":"FAILED");
  }
- @GetMapping("/api/v1/admin/bindings") Object bindings(){return db.queryForList("SELECT agent_id,app_id,local_subject,scopes,enabled FROM binding LIMIT 100");}
+ @GetMapping("/api/v1/admin/bindings") Object bindings(){return db.queryForList("SELECT agent_id,app_id,local_subject,scopes,enabled,valid_until FROM binding LIMIT 100");}
  @PostMapping("/api/v1/admin/api-keys") Object createKey(@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){UUID agent=id(m,"agent_id"),app=id(m,"app_id"),id=UUID.randomUUID();var g=grant(agent,app,"API_KEY");String scope=scopes(m);if(!scopeSet(str(g,"scopes")).containsAll(scopeSet(scope)))throw bad();String secret=Crypto.random();db.update("INSERT INTO api_key(id,agent_id,app_id,secret_hash,scopes,binding_epoch,expires_at) VALUES(?,?,?,?,?,?,now()+interval '30 days')",id,agent,app,digest(secret),scope,g.get("binding_epoch"));audit("API_KEY_CREATED",admin.getSubject(),id.toString());return Map.of("id",id,"api_key","agk_"+id+"."+secret);}
  @GetMapping("/api/v1/admin/api-keys") Object keys(){return db.queryForList("SELECT id,agent_id,app_id,scopes,expires_at,enabled FROM api_key ORDER BY expires_at DESC LIMIT 100");}
  @DeleteMapping("/api/v1/admin/api-keys/{id}") Object revokeKey(@PathVariable UUID id,@AuthenticationPrincipal Jwt admin){db.update("UPDATE api_key SET enabled=false WHERE id=?",id);audit("API_KEY_REVOKED",admin.getSubject(),id.toString());return Map.of("status","REVOKED");}
@@ -79,7 +79,16 @@ import java.util.*;
     var proof=com.nimbusds.jwt.SignedJWT.parse(str(m,"proof"));JWK jwk=proof.getHeader().getJWK();Crypto.require(jwk!=null);jwk=Crypto.publicKey(jwk.toJSONString(),true);var c=Crypto.verify(str(m,"proof"),jwk,"dpop+jwt").getJWTClaimsSet();Crypto.time(c,false);Crypto.require(jkt.equals(Crypto.jkt(jwk))&&str(m,"method").equals(c.getStringClaim("htm"))&&p.get("resource").equals(str(m,"uri"))&&p.get("resource").equals(c.getStringClaim("htu"))&&Crypto.same(Crypto.hash(token),c.getStringClaim("ath")));
     String replay="agentiam:dpop:"+Crypto.hash(s.issuer+":"+jkt+":"+c.getJWTID());if(!Boolean.TRUE.equals(redis.opsForValue().setIfAbsent(replay,"1",Duration.ofSeconds(80))))throw denied();agent=(UUID)e.get("agent_id");epoch=e.get("binding_epoch");granted=scopeSet(str(e,"scope_snapshot"));credential=e.get("id").toString();method="DPOP";
    }else throw denied();
-   var g=grant(agent,app,method);if(!g.get("binding_epoch").equals(epoch))throw denied();Set<String> effective=scopeSet(str(g,"scopes"));if(granted!=null)effective.retainAll(granted);audit("AUTHENTICATED",agent.toString(),app.toString());return Map.of("active",true,"agent_id",agent,"local_subject",g.get("local_subject"),"scopes",new TreeSet<>(effective),"auth_method",method,"credential_id",credential);
+   var g=grant(agent,app,method);if(!g.get("binding_epoch").equals(epoch))throw denied();Set<String> effective=scopeSet(str(g,"scopes"));if(granted!=null)effective.retainAll(granted);if(m.containsKey("gateway_scope")){
+    String scope=str(m,"gateway_scope");
+    var policy=one("SELECT require_dpop,revision FROM gateway_access WHERE app_id=? AND scope=? AND enabled",app,scope);
+    if(!GatewayAccess.permits(scope,effective,method,Boolean.TRUE.equals(policy.get("require_dpop"))))throw denied();
+    audit("GATEWAY_AUTHORIZED",agent.toString(),app+":"+scope);
+    return Map.of("active",true,"agent_id",agent,"app_id",app,"local_subject",g.get("local_subject"),
+        "gateway_scope",scope,"revision",policy.get("revision"),"auth_method",method,
+        "binding_epoch",epoch,"credential_id",credential);
+   }
+   audit("AUTHENTICATED",agent.toString(),app.toString());return Map.of("active",true,"agent_id",agent,"local_subject",g.get("local_subject"),"scopes",new TreeSet<>(effective),"auth_method",method,"credential_id",credential);
   }catch(Exception e){try{audit("AUTHENTICATION_DENIED","verifier",app.toString());}catch(Exception ignored){}throw denied();}
  }
 }

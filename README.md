@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [代理访问策略、授权有效期与凭证撤销](docs/zh-CN/gateway-access.md)
 **开发验证版本，不是生产发布版。** 本次采用原生 Keycloak 26.8.2 + Java 21 Spring Boot 管理层，Vue 3 / TypeScript 管理台，PostgreSQL 与 Redis。保留 Keycloak 原生协议，不重新实现 OAuth Token Endpoint。不包含现有堡垒机、Octop 或 AKB 私有源码。没有上传或推送任何仓库。
 
 - 中文：[安装、联调和接口手册](docs/zh-CN/quickstart.md)

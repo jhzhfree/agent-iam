@@ -1,0 +1,30 @@
+# Agent IAM 代理访问治理
+
+本版本沿用 Keycloak 签发令牌和项目的应用校验协议。参考 Okta 的[令牌验证与在线内省](https://github.com/okta/okta-developer-docs/blob/master/packages/@okta/vuepress-site/docs/guides/validate-access-tokens/main/index.md)及[令牌和会话撤销](https://github.com/okta/okta-developer-docs/blob/master/packages/@okta/vuepress-site/docs/guides/revoke-tokens/main/index.md)，将凭证有效性、应用授权、凭证失效及外部客户端同步分别处理。没有连接 Okta 租户，也不提供 Okta 私有 API 兼容层。
+
+## 配置
+
+升级控制面时由 Flyway 执行 V2。原绑定到期时间为空，原有普通验证协议保持兼容。网关路由默认无授权。建议每个租户独立注册应用并使用独立校验密钥。应用的资源 URI 须等于网关对外的 HTTPS 代理地址，不能带查询参数。
+
+1. 创建应用和智能体，绑定 local_subject。确保应用 ID、智能体 ID、主体同时匹配网关受信证书映射。
+2. 按最小权限为绑定授予范围，例如 `proxy:llm:chat proxy:mcp:search`。凭证签发时也必须包含对应范围。收窄绑定立即限制旧凭证，后来新增的权限仍需新凭证。
+3. 在“代理访问策略”选择应用和范围。默认要求 DPoP。仅测试或明确允许兼容模式时选择 DPoP / API Key。修改策略会增加 revision，待执行的旧审批需要新执行号重新申请。
+4. 在“身份绑定”可设置带时区的未来截止时间。过期后续期会更换绑定版本，需重新签发凭证。重新保存原绑定不会删除有效期。
+5. 在“智能体”可撤销全部应用的凭证。操作保留绑定，轮换 binding_epoch，禁用 API Key 并撤销注册记录。完成本地事务后尝试禁用关联 Keycloak 客户端。若同步失败可重试，重试也会撤销期间新签发的凭证。下游离线验签系统、独立 IdP 会话及在途请求需要单独处理。
+
+## 接口
+
+下列路径相对 /api/v1/admin，要求现有管理端 JWT 和 platform-admin 角色。
+
+| 操作 | 路径 | 内容 |
+|---|---|---|
+| GET | /applications/{app}/gateway-access | 列出路由策略、认证模式与版本 |
+| PUT | /applications/{app}/gateway-access/{scope} | `{"enabled":true,"require_dpop":true}` |
+| PUT | /agents/{agent}/bindings/{app}/lease | `{"valid_until":"2030-01-01T00:00:00Z"}` |
+| POST | /agents/{agent}/revoke-credentials | 返回本地撤销计数、keycloak_sync 与 failed_clients |
+
+网关通过 X-App-Id、X-App-Secret 调用 POST /api/v1/verify，在原请求体增加 gateway_scope。格式为 proxy:类型:别名，类型限定 llm、mcp、agent。别名 1 至 63 个小写字母、数字、下划线或短横线，以字母开头。权限精确匹配，无通配符。授权结果返回 active、app_id、agent_id、local_subject、gateway_scope、revision、binding_epoch、credential_id、auth_method。校验方必须主动提供 gateway_scope 并核对所有绑定字段。普通身份校验成功不能代替此检查。
+
+## 验证
+
+使用 JDK 21、Maven 3.9 和隔离的 PostgreSQL 实例。在 control-plane 下设置 IAM_TEST_JDBC 为有权创建临时 schema 的测试库 JDBC URL，执行 `mvn test`。未设置时跳过数据库集成用例。测试覆盖到期、续期、强制 DPoP、策略停用、权限精确匹配、撤销和 Keycloak 同步失败。前端使用 `npm install --package-lock=false && npm run build`，目标浏览器须支持 ES2022。

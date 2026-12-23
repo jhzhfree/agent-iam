@@ -70,5 +70,18 @@
   "language": "语言",
   "APPLICATION_ENABLED": "启用应用",
   "APPLICATION_DISABLED": "禁用应用",
-  "BINDING_REVOKED": "撤销身份绑定"
+  "BINDING_REVOKED": "撤销身份绑定",
+  "gateway": "代理访问策略",
+  "routeScope": "路由权限",
+  "confirmPolicy": "保存将更新策略版本，待执行的旧审批将失效。",
+  "policyHelp": "权限必须同时存在于身份绑定和凭证中。默认要求 DPoP，写入新版本后需重新审批。",
+  "saveRoute": "保存策略",
+  "revision": "版本",
+  "editRoute": "编辑",
+  "valid_until": "授权截止时间",
+  "revokeAll": "撤销全部凭证",
+  "confirmRevoke": "确认撤销此智能体在所有应用中的 IAM 凭证？",
+  "revokedAll": "已在本平台撤销凭证。外部会话需单独处理。",
+  "lease": "设置有效期",
+  "enterLease": "请输入带时区的未来时间，如 2030-01-01T00:00:00Z"
 }

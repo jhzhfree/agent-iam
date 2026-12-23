@@ -70,5 +70,18 @@
   "language": "Language",
   "APPLICATION_ENABLED": "Application enabled",
   "APPLICATION_DISABLED": "Application disabled",
-  "BINDING_REVOKED": "Binding revoked"
+  "BINDING_REVOKED": "Binding revoked",
+  "gateway": "Proxy access",
+  "routeScope": "Route scope",
+  "confirmPolicy": "Saving invalidates outstanding approvals for this route.",
+  "policyHelp": "The binding and credential must both grant the scope. DPoP is the default. Policy changes require fresh approval.",
+  "saveRoute": "Save policy",
+  "revision": "Revision",
+  "editRoute": "Edit",
+  "valid_until": "Valid until",
+  "revokeAll": "Revoke credentials",
+  "confirmRevoke": "Revoke all IAM credentials for this agent across applications?",
+  "revokedAll": "Local credentials revoked. Handle external sessions separately.",
+  "lease": "Set expiry",
+  "enterLease": "Enter a future timestamp with timezone, e.g. 2030-01-01T00:00:00Z"
 }
