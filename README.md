@@ -3,7 +3,9 @@
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
 - [代理访问策略、授权有效期与凭证撤销](docs/zh-CN/gateway-access.md)
-**开发验证版本，不是生产发布版。** 本次采用原生 Keycloak 26.8.2 + Java 21 Spring Boot 管理层，Vue 3 / TypeScript 管理台，PostgreSQL 与 Redis。保留 Keycloak 原生协议，不重新实现 OAuth Token Endpoint。不包含现有堡垒机、Octop 或 AKB 私有源码。没有上传或推送任何仓库。
+- [Keycloak 26.8.2 实际发证、升级说明与代理联调](docs/zh-CN/keycloak-proxy.md)
+
+**开发验证版本，不是生产发布版。** 本次采用原生 Keycloak 26.8.2 + Java 21 Spring Boot 管理层，Vue 3 / TypeScript 管理台，PostgreSQL 与 Redis。保留 Keycloak 原生协议，不重新实现 OAuth Token Endpoint。不包含现有堡垒机、Octop 或 AKB 私有源码。
 
 - 中文：[安装、联调和接口手册](docs/zh-CN/quickstart.md)
 - English: [Quick start and limitations](docs/en-US/quickstart.md)
@@ -29,7 +31,7 @@ docker compose ps
 ./tests/run-local.sh
 ```
 
-无需 Maven 依赖下载即可编译 Java SDK/Java 8 资源适配器、运行 TypeScript SDK 和 MCP 示例的 mock 测试。Spring 控制面及 Vue 构建、Keycloak / PostgreSQL / Redis / Docker 真实联调尚未运行，必须在有相应环境的机器验收。
+无需 Maven 依赖下载即可编译 Java SDK/Java 8 资源适配器、运行 TypeScript SDK 和 MCP 示例的 mock 测试。端到端联调请另行运行 `./tests/run-keycloak-proxy.sh`，覆盖真实 Keycloak 登录、发证和撤销，模型上游使用测试服务。
 
 ## 目录
 

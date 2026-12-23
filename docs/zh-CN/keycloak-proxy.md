@@ -1,0 +1,39 @@
+# Keycloak 26.8.2 与 Go 代理的端到端验证
+
+## 版本与升级
+
+新环境使用 deploy/init.py 生成临时测试域。该脚本不会覆盖现有 .env 或已导入的域。已有环境升级控制面前，请先备份并在测试域验证以下设置。Keycloak 启动时会跳过同名域，修改导入文件不会更新正在使用的配置。
+
+1. 在 agents 域给 agentiam-provisioner 分配 basic 和 roles 默认客户端作用域，添加 kc-admin-api 可选客户端作用域。控制面获取服务令牌时显式请求 kc-admin-api。保持 Keycloak 的管理端受众校验开启。
+2. 在 agents 域的 allowedProtocolMapperTypesForClientAdministrators 属性中允许 oidc-audience-mapper。保留已审批的其他类型。该属性影响此域的所有客户端管理员，建议使用独立域，核对 manage-clients 角色持有人。不要给自动注册服务授予 manage-realm。参考上游 [AdminRoot](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/services/resources/admin/AdminRoot.java) 和 [ProtocolMappersResource](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/services/resources/admin/ProtocolMappersResource.java)。
+3. 更新控制面后新注册的客户端使用 basic 默认作用域和显式标注签名用途、算法的内嵌公钥。已有客户端不会自动更新。核对公钥、签名用途、主体和受众，优先重新注册并撤销旧客户端。已失败的注册应使用新邀请码。
+4. 新建管理域为 operator 设置首次登录更新密码的必需动作。示例邮箱为不可投递的本地占位符，正式部署请配置实际管理员及恢复方式。
+
+## 一键联调
+
+需要两个同级代码目录 agent-iam 和 ai-governance-gateway。最低要求为 JDK 21、Maven 3.9、Go 1.27.3、Node 22.13、Python 3、Docker、Chromium、OpenSSL、curl。可通过 GATEWAY_DIR、CHROMIUM 指定网关仓库和浏览器可执行文件的绝对路径。请在隔离开发机运行，确保 8080、8081、18443 回环端口空闲。
+
+在 agent-iam 根目录执行
+
+```bash
+(cd ../ai-governance-gateway/web && npm ci)
+(cd control-plane && mvn package)
+./tests/run-keycloak-proxy.sh
+```
+
+测试为临时测试域生成一次性口令、CA 和测试证书，不使用现有部署的凭证。管理登录走浏览器授权码和 PKCE，使用真实 Keycloak 客户端注册、private_key_jwt、DPoP、Spring 控制面、Redis、PostgreSQL 和 Go 安全服务。测试域使用 Keycloak 内置开发数据库。浏览器回调由 Playwright 接收，模型上游仅返回固定文本。脚本退出时清理本次创建的容器、进程和临时目录。
+
+验收包括注册双密钥、验证令牌与公钥绑定、拒绝重复证明与错误方法、mTLS 代理调用、停用并恢复路由、批量撤销后拒绝旧令牌以及禁止重新发证。整个过程中只有两次请求可以到达模型模拟服务。
+
+## TypeScript 调用
+
+使用 sdk/typescript/src/proxy.ts 的 invokeProxy。第一个参数为已经注册的 AgentClient，第二个参数包含客户端证书、私钥和信任根的 Buffer。客户端身份的 resource 必须是注册的 HTTPS 代理地址，路径固定为 /api/v1/security/proxy。
+
+```ts
+const result = await invokeProxy(client, {cert, key, ca}, {
+  tool_id: 'chat', execution_id: crypto.randomUUID(), text: '总结公开资料'
+})
+if (result.decision === 'ALLOW') console.log(result.output)
+```
+
+APPROVAL 时保存原始调用，批准后使用相同执行号、原参数及 approval_id 再次调用。网络异常或执行结果不明时先核对业务结果。SDK 不跟随重定向、不自动重试。测试 CA 与管理口令不得用于生产。

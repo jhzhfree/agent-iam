@@ -1,5 +1,6 @@
 # V0.1.0-alpha.1 开发差异与验收报告
 
+> 后续版本已补充 [Keycloak 与 Go 代理端到端验证](zh-CN/keycloak-proxy.md)。以下记录保留初始 Alpha 验收范围。
 ## 结论
 
 本轮交付的是可审查、可在具备依赖下载能力的环境构建的源码 Alpha。不是已经部署通过的正式 MVP。当前环境有 JDK 21、Node 22.16、Python 3，没有 Maven、Docker，Maven Central DNS 解析失败。没有 Keycloak 实例用于真实联调。未执行控制面完整依赖编译、前端 npm install/build、容器运行或真实数据库迁移。不能据此声称 Keycloak 兼容性已通过。
