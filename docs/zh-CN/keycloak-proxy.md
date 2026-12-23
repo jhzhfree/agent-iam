@@ -81,4 +81,4 @@ LAB_OCTOP="$(cd ../Octop && pwd)" EAC_IAM_LAB="$(cd ../agent-iam && pwd)" \
 
 ### Agent 委派与路由停用
 
-使用 LAB_OCTOP 指定 Octop 仓库运行 tests/run-keycloak-proxy.sh 时，联调还会为测试 Agent 分配 proxy:agent:research，并要求 DPoP。注册表 caller_agent_id 使用本次创建的 Agent ID。浏览器以管理员证书停用和恢复研究助手，验证停用时拒绝调用、恢复后旧审批仍失效、重新申请只触发一次 message/send。Keycloak 和 IAM 使用本地实例，研究助手与模型使用回环测试服务。生产中将 route_admin 限定给负责应急处置的审批人。
+使用 LAB_OCTOP 指定 Octop 仓库运行 tests/run-keycloak-proxy.sh 时，联调还会为测试 Agent 分配 proxy:agent:research，并要求 DPoP。注册表 caller_agent_id 使用本次创建的 Agent ID。浏览器以管理员证书停用和恢复研究助手，验证停用时拒绝调用、恢复后旧审批仍失效、重新申请后研究和复核两个目标各收到一次 message/send。两跳使用独立服务凭证，复核端只收到上一跳的结果。联调读取网关的 chain-registry 和 chain-proxy-policy 示例，IAM 授权范围覆盖整条路由。Keycloak 和 IAM 使用本地实例，研究助手、复核助手与模型使用回环测试服务。生产中将 route_admin 限定给负责应急处置的审批人。

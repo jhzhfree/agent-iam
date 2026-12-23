@@ -75,10 +75,15 @@ analyst.agent_id=agent.id
 analyst.application_id=app.id
 const routes=load('registry')
 routes.app_id=app.id
-routes.routes=routes.routes.filter(route=>route.kind==='llm'||route.kind==='agent')
+routes.routes=routes.routes.filter(route=>route.kind==='llm')
+routes.routes.push(load('chain-registry').routes[0])
+analyst.tools=analyst.tools.filter(tool=>tool.tool_id!=='proxy:agent:research')
+analyst.tools.push(...load('chain-proxy-policy')['spiffe://demo.local/analyst'].tools)
 const research=routes.routes.find(route=>route.kind==='agent')
 research.caller_agent_id=agent.id
-let delegated=0
+let delegated=0, reviewed=0
+const researchKey=randomBytes(24).toString('base64url')
+const reviewKey=randomBytes(24).toString('base64url')
 const liveEAC=process.env.LAB_EAC_ORIGIN
 if(liveEAC)assert.match(liveEAC,/^http:\/\/127\.0\.0\.1:\d+$/)
 const upstreamKey=randomBytes(24).toString('base64url')
@@ -90,7 +95,8 @@ let writes=0, savedKey
 let calls=0
 const fixture=createServer(async(req,res)=>{
   const tool=req.url.startsWith('/v1/')
-  assert.ok(req.headers.authorization===(tool?'DPoP ':'Bearer ')+upstreamKey)
+  const expected=req.url==='/agent'?researchKey:req.url==='/review'?reviewKey:upstreamKey
+  assert.ok(req.headers.authorization===(tool?'DPoP ':'Bearer ')+expected)
   assert.ok(Boolean(req.headers.dpop)===tool && !req.headers['x-app-secret'])
   let raw=''
   for await (const part of req) raw+=part
@@ -105,6 +111,13 @@ const fixture=createServer(async(req,res)=>{
     assert.equal(req.method,'GET')
     assert.ok(savedKey && savedKey===req.headers['idempotency-key'])
     return res.end(JSON.stringify({status:'SUCCESS',invocationId:'a'.repeat(48)}))
+  }
+  if(req.url==='/review'){
+    const message=JSON.parse(raw)
+    assert.equal(message.method,'message/send')
+    assert.deepEqual(message.params.message.parts,[{kind:'text',text:'complete'}])
+    reviewed++
+    return res.end(JSON.stringify({jsonrpc:'2.0',id:message.id,result:{parts:[{kind:'text',text:'checked'}]}}))
   }
   if(req.url==='/agent'){
     const message=JSON.parse(raw)
@@ -121,10 +134,12 @@ fixture.listen(0,'127.0.0.1')
 await once(fixture,'listening')
 routes.routes[0].endpoint='http://127.0.0.1:'+fixture.address().port+'/llm'
 research.endpoint='http://127.0.0.1:'+fixture.address().port+'/agent'
+research.then[0].endpoint='http://127.0.0.1:'+fixture.address().port+'/review'
 ticket.endpoint=liveEAC || 'http://127.0.0.1:'+fixture.address().port
 const tlsDir=dir+'/tls/'
 const tls={ca:readFileSync(tlsDir+'ca.crt'),cert:readFileSync(tlsDir+'analyst.crt'),key:readFileSync(tlsDir+'analyst.key')}
 const env={PATH:process.env.PATH,AIGW_DATABASE_URL:process.env.AIGW_DATABASE_URL,
+  SEC_UPSTREAM_RESEARCH:researchKey,SEC_UPSTREAM_REVIEW:reviewKey,
   SEC_CLIENT_CA:tlsDir+'ca.crt',SEC_CERT:tlsDir+'server.crt',SEC_KEY:tlsDir+'server.key',
   SEC_POLICY:dir+'/policy.json',SEC_REGISTRY:dir+'/registry.json',SEC_IAM_SECRET:app.verifier_secret,
   SEC_LISTEN:'127.0.0.1:18443',SEC_UPSTREAM_LAB:upstreamKey,SEC_UPSTREAM_EAC:liveEAC?process.env.LAB_EAC_TOKEN:upstreamKey,
@@ -244,6 +259,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
       await page.locator('[data-page=controls]').click()
       const route=page.locator('#routeRows tr').filter({hasText:'proxy:agent:research'})
       page.on('dialog',dialog=>dialog.accept())
+      await route.getByText('research → review',{exact:true}).waitFor()
       await route.getByText('停用',{exact:true}).click()
       await route.getByText('已停用',{exact:true}).waitFor()
       assert.equal((await prior()).reason,'ROUTE_PAUSED')
@@ -251,9 +267,11 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
       await route.getByText('启用中',{exact:true}).waitFor()
       assert.equal((await prior()).decision,'BLOCK')
       assert.equal(delegated,0)
-      assert.equal((await (await task())()).output,'complete')
+      assert.equal(reviewed,0)
+      assert.equal((await (await task())()).output,'checked')
+      assert.equal(reviewed,1)
       assert.equal(delegated,1)
-      console.log('DPoP delegation, pause, resume and approval invalidation passed')
+      console.log('DPoP two-hop delegation, pause, resume and approval invalidation passed')
       console.log('Octop restart and reviewer console passed')
     }finally{await browser.close()}
   }
