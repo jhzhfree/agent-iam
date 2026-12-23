@@ -28,9 +28,13 @@ async function provision(){
   return fixture
 }
 const {agent,app}=await provision()
+const akb=process.env.LAB_AKB_DIR
+if(akb)assert.ok(process.env.LAB_OCTOP)
+const passagePolicy=enabled=>manage('applications/'+app.id+'/gateway-access/proxy:mcp:passages','PUT',{enabled,require_dpop:true})
 const policy=enabled=>manage('applications/'+app.id+'/gateway-access/'+scope,'PUT',{enabled,require_dpop:true})
-await manage('agents/'+agent.id+'/bindings/'+app.id,'PUT',{local_subject:'analyst',scopes:scope+' proxy:mcp:ticket'})
+await manage('agents/'+agent.id+'/bindings/'+app.id,'PUT',{local_subject:'analyst',scopes:scope+' proxy:mcp:ticket'+(akb?' proxy:mcp:passages':'')})
 await manage('applications/'+app.id+'/gateway-access/proxy:mcp:ticket','PUT',{enabled:true,require_dpop:true})
+if(akb)await passagePolicy(true)
 await policy(true)
 const invite=await manage('enrollments','POST',{agent_id:agent.id,app_id:app.id})
 const keys=generateKeys()
@@ -56,7 +60,8 @@ assert.equal(await verify(bound),401)
 assert.equal(await verify(proof(keys.dpop,'GET',resource,token)),401)
 console.log('Proof replay and wrong-method checks passed')
 
-import {spawn,execFileSync} from 'node:child_process'
+import {spawn,execFile,execFileSync} from 'node:child_process'
+import {promisify} from 'node:util'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
 import {setTimeout as wait} from 'node:timers/promises'
@@ -113,6 +118,18 @@ const env={PATH:process.env.PATH,AIGW_DATABASE_URL:process.env.AIGW_DATABASE_URL
   SEC_POLICY:dir+'/policy.json',SEC_REGISTRY:dir+'/registry.json',SEC_IAM_SECRET:app.verifier_secret,
   SEC_LISTEN:'127.0.0.1:18443',SEC_UPSTREAM_LAB:upstreamKey,SEC_UPSTREAM_EAC:liveEAC?process.env.LAB_EAC_TOKEN:upstreamKey,
   SEC_UPSTREAM_EAC_DPOP_SEED:liveEAC?process.env.LAB_EAC_SEED:randomBytes(32).toString('hex')}
+if(akb){
+  const secret=name=>readFileSync(akb+'/'+name,'utf8').trim()
+  const passage=load('akb-registry').routes[0]
+  passage.endpoint='https://127.0.0.1:18446/api/knowledge/agent/passages'
+  passage.akb.agent_id=agent.id
+  passage.akb.user_code=secret('user')
+  routes.routes.push(passage)
+  analyst.tools.push(...load('akb-proxy-policy')['spiffe://demo.local/analyst'].tools)
+  env.SSL_CERT_FILE=akb+'/local.pem'
+  env.SEC_UPSTREAM_AKB=secret('session')
+  env.SEC_UPSTREAM_AKB_GATEWAY_KEY=secret('shared')
+}
 writeFileSync(env.SEC_POLICY,JSON.stringify(mapping))
 writeFileSync(env.SEC_REGISTRY,JSON.stringify(routes))
 execFileSync(dir+'/guardrails',['migrate'],{env})
@@ -135,20 +152,34 @@ try{
   const password=randomBytes(24).toString('hex')
   const identityFile=dir+'/octop.json'
   if(octop)saveIdentity(identityFile,identity,keys,password)
-  function step(action,id=''){
-    const out=execFileSync(octop+'/.venv/bin/python',['-c',`
+  // Keep the local HTTP fixture responsive during Octop calls.
+  async function step(action,id=''){
+    const {stdout:out}=await promisify(execFile)(octop+'/.venv/bin/python',['-c',`
 import asyncio,sys
 from langchain_core.runnables.config import set_config_context
-from main import maintenance_ticket
+from main import maintenance_ticket,akb_passages
 with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"maintenance-1"}}) as ctx:
-    print(ctx.run(asyncio.run,maintenance_ticket(sys.argv[1],sys.argv[2])))
+    task=akb_passages(sys.argv[2]) if sys.argv[1]=='search' else maintenance_ticket(sys.argv[1],sys.argv[2])
+    result=ctx.run(asyncio.run,task)
+    print(result)
 `,action,id],{cwd:octop+'/plugins/governed-operations',encoding:'utf8',env:{
         PATH:process.env.PATH,OPS_AGENT:'lab',OPS_USER:'7',OPS_IDENTITY:identityFile,
         OPS_PASSWORD:password,OPS_SDK:process.cwd()+'/sdk/typescript/src',OPS_DEV:'true',
         OPS_CA:tlsDir+'ca.crt',OPS_CERT:tlsDir+'analyst.crt',OPS_KEY:tlsDir+'analyst.key'}})
+    if(action==='search' && ['BLOCK','UNAVAILABLE'].includes(out.trim()))return out.trim()
+    if(out.startsWith('UNKNOWN:'))throw Error('Octop could not reconcile ticket '+action)
     return JSON.parse(out)
   }
-  const approval=octop?step('request'):await invokeProxy(client,tls,job)
+  if(akb){
+    const found=await step('search','procedure')
+    assert.ok(found.untrusted_passages?.length===1 && found.untrusted_passages[0].unit==='safe-unit')
+    for(const query of ['trapcase','maskedcase'])assert.ok(await step('search',query)==='BLOCK')
+    await passagePolicy(false)
+    assert.ok(await step('search','procedure')==='UNAVAILABLE')
+    // Leave retrieval disabled while the same agent uses its ticket grant.
+    console.log('AKB authorized retrieval, injection, secret and live policy disable passed')
+  }
+  const approval=octop?await step('request'):await invokeProxy(client,tls,job)
   if(octop)job.execution_id=approval.execution_id
   assert.equal(approval.decision,'APPROVAL')
   assert.equal(writes,0)
@@ -162,11 +193,11 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
     req.on('error',reject)
     req.end('{}')
   })
-  const lost=octop?step('resume',approval.approval_id):await invokeProxy(client,tls,{...job,approval_id:approval.approval_id})
+  const lost=octop?await step('resume',approval.approval_id):await invokeProxy(client,tls,{...job,approval_id:approval.approval_id})
   assert.equal(lost.business_status,'UNKNOWN')
   if(!liveEAC && !octop)assert.equal(lost.decision_id,savedKey)
   const check=()=>invokeProxy(client,tls,{tool_id:'ticket',execution_id:job.execution_id,operation:'status'})
-  assert.equal((octop?step('status'):await check()).business_status,'SUCCESS')
+  assert.equal((octop?await step('status'):await check()).business_status,'SUCCESS')
   if(octop){
     assert.equal(lost.execution_id,job.execution_id)
     const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
@@ -183,6 +214,13 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
       assert.equal(await row.count(),0)
       await page.selectOption('#filter','done')
       assert.equal(await row.count(),1)
+      if(akb){
+        await page.locator('[data-page=events]').click()
+        await page.selectOption('#auditFilter','block')
+        for(const reason of ['INJECTION','SECRET'])await page.locator('#rows').getByText(reason,{exact:true}).waitFor()
+        assert.doesNotMatch(await page.locator('#rows').innerText(),/synthetic-only|open service desk/)
+        console.log('Reviewer audit reason filter passed')
+      }
       console.log('Octop restart and reviewer console passed')
     }finally{await browser.close()}
   }

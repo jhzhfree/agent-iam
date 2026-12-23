@@ -60,3 +60,21 @@ SDK 只返回经过校验的回执字段。调用者需处理 RECEIPT 联合类�
 先准备同级 Octop 工程的 .venv、Node 24 和插件目录 plugins/governed-operations。设置 LAB_OCTOP 为该可信工程的绝对路径，再执行 tests/run-keycloak-proxy.sh。也可以从 EAC 的 TestLostReceiptRecovery 同时设置 LAB_OCTOP 与 EAC_IAM_LAB，验证真实 EAC 运行时。测试将运行指定路径中的代码，使用临时身份及自签证书，请在隔离环境运行。
 
 实验在三个独立 Python 进程中注入相同的 LangGraph 运行上下文。插件分别申请、兑换、查询，TypeScript SDK 每次从加密身份文件加载密钥。最后用 Chromium 审批员证书检查台账的成功行以及未完结、成功筛选。仅实验浏览器信任临时自签服务，SDK 使用测试 CA 验证网关。该测试未启动完整 Octop 对话界面或真实 LLM。
+
+## AKB 正文访问联测
+
+在上述 LAB_OCTOP 实验基础上，可通过 LAB_AKB_DIR 指向权限为 0700 的临时目录。仅用于回环测试，网关连接 https://127.0.0.1:18446/api/knowledge/agent/passages。部署测试 AKB，准备以下文件，禁止提交到仓库。
+
+- local.pem 为 AKB HTTPS 服务的测试信任证书，包含 127.0.0.1 地址。
+- user 为登录的 AKB 用户编码，session 为临时登录令牌，shared 为与 AKB_GATEWAY_KEY 一致的随机密钥。
+
+在知识库 1 内准备关键词 procedure 仅可命中一个授权片段 safe-unit 的数据，并增加同词但无权访问的片段。另准备 trapcase 命中的提示注入测试文本和 maskedcase 命中的模拟口令文本。测试使用专用试验数据，避免导入真实业务资料。
+
+tests/run-keycloak-proxy.sh 会单独授予并关闭 proxy:mcp:passages 策略。它通过 Octop 调用网关，断言仅返回授权片段，危险结果被拦截，关闭权限后不能再检索。浏览器还会检查审批员的审计原因筛选。未设置 LAB_AKB_DIR 时保持原测试流程。
+
+联测刻意在关闭知识检索权限后继续提交工单，验证同一 Agent 的两个授权可以独立管理。默认使用本地工单模拟接口。若需要同时验证真实 EAC 运行时，在 EAC 目录按 docs/gateway-receipt.md 准备 PostgreSQL 和 Redis，再运行以下命令。LAB_AKB_DIR 需要在调用前设定并导出。
+
+```sh
+LAB_OCTOP="$(cd ../Octop && pwd)" EAC_IAM_LAB="$(cd ../agent-iam && pwd)" \
+  go test -race -timeout 240s -count=1 -v -run '^TestLostReceiptRecovery$' ./internal/pilot
+```
