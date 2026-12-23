@@ -70,6 +70,7 @@ import {invokeProxy} from '../sdk/typescript/src/proxy.ts'
 
 const load=name=>JSON.parse(readFileSync(gateway+'/deploy/security/'+name+'.example.json','utf8'))
 const mapping=load('proxy-policy')
+mapping['spiffe://demo.local/publisher']={...mapping['spiffe://demo.local/reviewer'],subject:'publisher'}
 const analyst=mapping['spiffe://demo.local/analyst']
 analyst.agent_id=agent.id
 analyst.application_id=app.id
@@ -272,6 +273,33 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
       assert.equal(reviewed,1)
       assert.equal(delegated,1)
       console.log('DPoP two-hop delegation, pause, resume and approval invalidation passed')
+      const limitRow=tab=>tab.locator('#limitRows tr').filter({hasText:scope})
+      const limit=limitRow(page)
+      await limit.locator('input').fill('5')
+      await limit.getByText('提交复核').click()
+      await limit.getByText('发布').waitFor()
+      assert.ok(await limit.getByText('发布').isDisabled())
+      const second=await browser.newPage({ignoreHTTPSErrors:true,clientCertificates:[
+        {origin,certPath:tlsDir+'publisher.crt',keyPath:tlsDir+'publisher.key'}]})
+      second.on('dialog',dialog=>dialog.accept())
+      await second.goto(origin)
+      await second.locator('[data-page=controls]').click()
+      const other=limitRow(second)
+      await other.getByText('发布').click()
+      await other.getByText('回滚至 65536').waitFor()
+      assert.equal((await invoke()).reason,'ROUTE_INPUT_LIMIT')
+      await other.getByText('回滚至 65536').click()
+      await other.getByText('发布').waitFor()
+      await page.locator('#reloadRoutes').click()
+      await limit.getByText('回滚至 65536 · publisher').waitFor()
+      await limit.getByText('发布').click()
+      await limit.getByText('回滚至 5',{exact:true}).waitFor()
+      assert.equal((await invoke()).output,'accepted')
+      await page.locator('[data-page=events]').click()
+      await page.locator('#chains details').filter({hasText:'HANDOFF_AUTHORIZED'}).first().locator('summary').click()
+      await page.locator('#chains').getByText(/HANDOFF_AUTHORIZED/).first().waitFor()
+      assert.match(await page.locator('#riskStats').innerText(),/拦截 [1-9]/)
+      console.log('Two-person publication, input blocking, rollback and chain audit passed')
       console.log('Octop restart and reviewer console passed')
     }finally{await browser.close()}
   }
@@ -282,7 +310,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await assert.rejects(new AgentClient(identity,keys,true).token(),/Token request failed 40[01]/)
   await assert.rejects(check,/Proxy HTTP 403/)
-  assert.equal(calls,2)
+  assert.equal(calls,octop?3:2)
   console.log('mTLS, live authorization, revocation and Keycloak client disable passed')
 }finally{
   server.kill()
