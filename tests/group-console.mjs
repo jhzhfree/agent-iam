@@ -26,6 +26,29 @@ export async function assignFromConsole(chromium,dir,app,agent,scopes){
     console.log('Management OTP challenge, invalid code rejection and console login passed')
     await page.locator('main form').first().locator('select').first().selectOption(app)
     const panel=page.locator('#app-groups')
+    const assetsPanel=page.locator('#inventory')
+    const candidate={scope:'proxy:api:orders',execution_mode:'on_behalf_of',route_hash:'a'.repeat(64)}
+    const row={...candidate,sources:['api:list'],issues:['UNMANAGED'],required:false,verified:false}
+    const workload={app,agent,rows:[row,{...row,scope:'proxy:api:other',issues:['UNMANAGED','OCTOP_MODE']}],unmapped:['mcp:missing']}
+    const upload=workloads=>assetsPanel.locator('[type=file]').setInputFiles({name:'report.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({workloads}))})
+    await upload([{...workload,app:'other'}])
+    await assetsPanel.getByText('Application absent from report').waitFor()
+    await upload([workload])
+    await assetsPanel.getByText('UNMAPPED',{exact:true}).waitFor()
+    assert.equal(await assetsPanel.locator('tbody tr').count(),3)
+    await assetsPanel.locator('[type=checkbox]').check()
+    await assetsPanel.locator('select').selectOption('picked')
+    assert.equal(await assetsPanel.locator('tbody tr').count(),1)
+    await assetsPanel.locator('input[maxlength]').fill('CHG-7')
+    const pending=page.waitForEvent('download')
+    await assetsPanel.getByText('Export plan (1)').click()
+    const download=await pending
+    assert.deepEqual(JSON.parse(readFileSync(await download.path(),'utf8')),
+      {version:1,entries:[{app,agent,...candidate,reference:'CHG-7'}]})
+    await upload([workload,workload])
+    await assetsPanel.getByText(/Invalid report/).waitFor()
+    assert.equal(await assetsPanel.locator('tbody tr').count(),0)
+    console.log('Inventory application isolation, gap filtering and plan export passed')
     const baseline=page.locator('#coverage form')
     await baseline.locator('input').nth(0).fill(agent)
     await baseline.locator('input').nth(1).fill('proxy:mcp:inventory-check')

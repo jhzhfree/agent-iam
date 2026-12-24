@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import WorkforceApps from './WorkforceApps.vue'
+import AssetInventory from './AssetInventory.vue'
 import Coverage from './Coverage.vue'
 import Protection from "./Protection.vue"
 import Organization from "./Organization.vue"
@@ -89,6 +90,7 @@ function edit(row: Policy) {
   </section>
   <ApplicationGroups v-if="app" :key="app" :app="app" :api="api" />
   <DirectoryLinks v-if="app" :key="'directory-'+app" :app="app" :api="api" />
+  <AssetInventory v-if="app" :key="'inventory-'+app" :app="app" />
   <Coverage v-if="app" :key="'coverage-'+app" :app="app" :api="api" />
   <Protection v-if="app" :key="'protection-'+app" :app="app" :api="api" />
   <Organization :api="api" />

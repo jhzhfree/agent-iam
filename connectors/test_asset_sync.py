@@ -50,7 +50,7 @@ class Inventory(unittest.TestCase):
         report = sync.compare(self.job, [self.route], [])
         approved = {self.scope:self.approval}
         self.assertEqual(list(sync.plan(report, approved))[0]['revision'], 0)
-        with self.assertRaises(KeyError):
+        with self.assertRaises(sync.PlanError):
             list(sync.plan(sync.compare(self.job,[self.route],[self.base]), approved))
         self.approval.update(route_hash='b'*64)
         with self.assertRaises(ValueError):
@@ -126,10 +126,46 @@ class Inventory(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever)
             thread.start()
             try:
-                sync.run(dict(iam=origin,iam_ca=cert,token_file=token,jobs=[self.job]),True)
+                self.job.pop('approved')
+                entry = dict(app=self.job['app'], agent=self.job['agent'], scope=self.scope, **self.approval)
+                sync.run(dict(iam=origin,iam_ca=cert,token_file=token,jobs=[self.job]),
+                         True, dict(version=1, entries=[entry]))
             finally:
                 server.shutdown()
                 thread.join()
         self.assertEqual(calls[0],('/api/v1/security/proxy/routes',None,True))
         self.assertEqual(calls[1],('/api/v1/admin/applications/'+self.job['app']+'/coverage','Bearer fixture',False))
         self.assertEqual(calls[2]['revision'],0)
+
+    @patch('asset_sync.ssl.create_default_context')
+    @patch('asset_sync.request')
+    def test_console_plan(self, request, context):
+        config = dict(jobs=[self.job], iam='https://iam', token_file=self.file('token','fixture'))
+        entry = dict(app=self.job['app'], agent=self.job['agent'], scope=self.scope, **self.approval)
+        document = dict(version=1, entries=[entry])
+        request.side_effect = [[self.route], {'items':[]}, [self.route], {'items':[]}, {'revision':1}]
+        result = sync.run(config, document=document)
+        self.assertEqual(result['preflight_count'],1)
+        self.assertEqual(result['created_after_snapshot'],0)
+        self.assertEqual(request.call_count,2)
+        result = sync.run(config, True, document)
+        self.assertEqual(result['created_after_snapshot'],1)
+        self.assertEqual(request.call_args.args[-1]['reference'],'CHG-1')
+
+    @patch('asset_sync.ssl.create_default_context')
+    @patch('asset_sync.request')
+    def test_console_reject_before_any_write(self, request, context):
+        config = dict(jobs=[self.job], iam='https://iam', token_file=self.file('token','fixture'))
+        entry = dict(app=self.job['app'], agent=self.job['agent'], scope=self.scope, **self.approval)
+        for entries,items in [
+            ([entry,entry], []), ([entry,dict(entry,app=str(uuid4()))], []),
+            ([dict(entry,route_hash='0'*64)], []), ([dict(entry,execution_mode='autonomous')], []),
+            ([entry], [self.base]), ([dict(entry,revision=1)], [])]:
+            request.reset_mock()
+            request.side_effect = [[self.route], {'items':items}]
+            with self.assertRaises((ValueError,KeyError)):
+                sync.run(config, True, dict(version=1, entries=entries))
+            self.assertLessEqual(request.call_count,2)
+        self.job['approved'] = {self.scope:self.approval}
+        with self.assertRaises(ValueError):
+            sync.run(config, True, dict(version=1,entries=[entry]))

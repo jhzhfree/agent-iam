@@ -137,10 +137,12 @@ def compare(job, catalog, items):
 def plan(report, approved):
     candidates = {r['scope']: r for r in report['rows'] if r['issues'] == ['UNMANAGED']}
     for scope, approval in approved.items():
+        if scope not in candidates:
+            raise PlanError('route is no longer eligible for onboarding')
         row = candidates[scope]
         if (approval['execution_mode'] != row['execution_mode'] or approval['route_hash'] != row['route_hash']
                 or not re.fullmatch('[a-zA-Z0-9_.:-]{1,128}', approval['reference'])):
-            raise ValueError('approval drift')
+            raise PlanError('approval drift')
         yield dict(agent_id=report['agent'], scope=scope, revision=0, bypass_risk=False,
                    execution_mode=row['execution_mode'], route_hash=row['route_hash'], reference=approval['reference'])
 
@@ -154,7 +156,32 @@ def index(snapshot):
     return result
 
 
-def run(config, apply=False):
+class PlanError(ValueError):
+    """Only static, safe-to-display preflight messages."""
+
+
+def parse_plan(document):
+    if set(document) != {'version', 'entries'} or type(document['version']) is not int or document['version'] != 1:
+        raise PlanError('unsupported inventory plan')
+    if not isinstance(document['entries'], list) or not document['entries']:
+        raise PlanError('empty inventory plan')
+    groups = {}
+    for entry in document['entries']:
+        if set(entry) != {'app', 'agent', 'scope', 'reference', 'route_hash', 'execution_mode'}:
+            raise PlanError('unexpected plan fields')
+        pair = UUID(entry['app']), UUID(entry['agent'])
+        entries = groups.setdefault(pair, {})
+        scope = entry['scope']
+        if scope in entries or not re.fullmatch(SCOPE, scope):
+            raise PlanError('duplicate or invalid scope')
+        entries[scope] = entry
+    return groups
+
+
+def run(config, apply=False, document=None):
+    pending = parse_plan(document) if document is not None else {}
+    if document is not None and any(job.get('approved') for job in config['jobs']):
+        raise PlanError('cannot mix plan and inline approvals')
     token = Path(config['token_file']).read_text().strip()
     if not token or not config['jobs']:
         raise ValueError('missing credentials or jobs')
@@ -172,8 +199,11 @@ def run(config, apply=False):
         coverage = request(config['iam'], path, iam, token)
         report = compare(job, catalog, coverage['items'])
         reports.append(report)
-        if apply:
-            writes.extend((path, body) for body in plan(report, job.get('approved', {})))
+        if document is not None or apply:
+            approvals = pending.pop(pair, {}) if document is not None else job.get('approved', {})
+            writes.extend((path, body) for body in plan(report, approvals))
+    if pending:
+        raise PlanError('unknown workload in plan')
     rows = [r for report in reports for r in report['rows']]
     result = dict(workloads=reports, required=sum(r['required'] for r in rows),
                   verified=sum(r['verified'] for r in rows), aligned=sum(not r['issues'] for r in rows),
@@ -188,6 +218,9 @@ def run(config, apply=False):
                  cleared=sorted(before[pair]-after[pair]))
             for pair in sorted(before) for app, agent in [pair]
         ]
+    result['preflight_count'] = len(writes)
+    if not apply:
+        writes = []
     for path, body in writes:
         request(config['iam'], path, iam, token, body)
     result['created_after_snapshot'] = len(writes)
@@ -198,9 +231,15 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('config')
     parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--plan', help='Console JSON plan. Recheck only unless --apply is specified.')
     args = parser.parse_args()
     try:
-        output = run(read(args.config), args.apply)
+        document = read(args.plan) if args.plan is not None else None
+        if args.plan is not None and not isinstance(document, dict):
+            raise PlanError('invalid console plan')
+        output = run(read(args.config), args.apply, document)
+    except PlanError as exc:
+        sys.exit('Plan rejected before writing: '+str(exc))
     except (OSError, ValueError, KeyError, AttributeError, TypeError, http.client.HTTPException) as exc:
         sys.exit('Inventory failed ('+type(exc).__name__+'). Recheck inputs and IAM before retrying.')
     print(json.dumps(output, ensure_ascii=False, indent=2))
