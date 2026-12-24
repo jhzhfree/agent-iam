@@ -172,5 +172,11 @@
   "reviewPENDING": "待复核",
   "reviewAPPROVED": "已批准",
   "reviewDENIED": "已撤销",
-  "reviewEXPIRED": "已过期"
+  "reviewEXPIRED": "已过期",
+  "identity": "身份事件",
+  "pendingDisable": "待停用的 Agent 客户端（最早 100 项）",
+  "attempts": "尝试次数",
+  "retryDisable": "重试停用",
+  "newer": "较新事件",
+  "older": "更早事件"
 }

@@ -127,15 +127,14 @@ public class Directory {
         return rows.getFirst();
     }
 
-    record Change(Map<String,Object> row,List<String> clients) {}
+    record Change(Map<String,Object> row,List<UUID> jobs) {}
 
     @PatchMapping(value=USERS+"/{id}",produces=MEDIA)
     ResponseEntity<?> patch(@PathVariable UUID id,@RequestHeader(value="If-Match",required=false) String match,
                             @RequestBody Map<String,Object> body,@AuthenticationPrincipal Jwt admin){
         if(!List.of(PROTOCOL+"PatchOp").equals(body.get("schemas"))
             ||!(body.get("Operations") instanceof List<?> ops)||ops.size()!=1
-            ||!(ops.getFirst() instanceof Map<?,?> op)||!"replace".equalsIgnoreCase(text(op,"op"))
-            )throw Api.bad();
+            ||!(ops.getFirst() instanceof Map<?,?> op)||!"replace".equalsIgnoreCase(text(op,"op")))throw Api.bad();
         boolean transfer=(ENTERPRISE+":department").equalsIgnoreCase(text(op,"path"));
         if(!transfer && (!"active".equalsIgnoreCase(text(op,"path"))||!(op.get("value") instanceof Boolean)))
             throw Api.bad();
@@ -165,22 +164,74 @@ public class Directory {
                 }
                 api.audit(moved?"DIRECTORY_TRANSFERRED":active?"DIRECTORY_REACTIVATED":"DIRECTORY_OFFBOARDED",admin.getSubject(),id+":"+row.get("revision"));
             }
-            // Repeating a transfer or deactivation retries only already-revoked clients.
-            List<String> clients=active&&!transfer?List.of():api.db.queryForList("""
-                SELECT DISTINCT e.kc_id FROM enrollment e JOIN binding b
-                  ON b.agent_id=e.agent_id AND b.app_id=e.app_id
-                WHERE b.owner_id=? AND e.status='REVOKED' AND e.kc_id IS NOT NULL
-                """,String.class,id);
-            return new Change(row,clients);
+            if(!active || transfer){
+                api.db.update("""
+                    INSERT INTO directory_disable(owner_id,client)
+                    SELECT DISTINCT b.owner_id,e.kc_id FROM enrollment e JOIN binding b
+                      ON b.agent_id=e.agent_id AND b.app_id=e.app_id
+                    WHERE b.owner_id=? AND e.status='REVOKED' AND e.kc_id IS NOT NULL
+                    ON CONFLICT DO NOTHING
+                    """,id);
+            }
+            return new Change(row,!active || transfer ? api.db.queryForList(
+                "SELECT id FROM directory_disable WHERE owner_id=?",UUID.class,id):List.of());
         });
         int failed=0;
-        for(String client:change.clients()){
-            try{api.kc.disable(client);}catch(Exception e){failed++;}
+        for(UUID job:change.jobs()){
+            if(!disable(job,admin.getSubject(),false))failed++;
         }
-        if(failed>0)api.audit("DIRECTORY_SYNC_FAILED",admin.getSubject(),id+":"+failed);
         return ResponseEntity.ok().eTag(version(change.row()))
             .header("X-Keycloak-Sync",failed==0?"OK":"FAILED")
             .header("X-Failed-Clients",Integer.toString(failed)).body(user(change.row()));
+    }
+
+    // One job per transaction. A crash after the remote PUT can safely repeat the disable.
+    private boolean disable(UUID job,String actor,boolean manual){
+        return Boolean.TRUE.equals(api.tx.execute(status->{
+            var rows=api.db.queryForList("SELECT owner_id,client FROM directory_disable WHERE id=? FOR UPDATE",job);
+            if(rows.isEmpty()){
+                if(manual)throw new ResponseStatusException(HttpStatus.CONFLICT);
+                return true;
+            }
+            var row=rows.getFirst();
+            String client=(String)row.get("client");
+            boolean ok=false;
+            if(Boolean.TRUE.equals(api.db.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM enrollment WHERE kc_id=? AND status='REVOKED')
+                AND NOT EXISTS (SELECT 1 FROM enrollment WHERE kc_id=? AND status<>'REVOKED')
+                """,Boolean.class,client,client))){
+                try{api.kc.disable(client);ok=true;}catch(Exception unavailable){ /* retain for retry */ }
+            }
+            if(ok)api.db.update("DELETE FROM directory_disable WHERE id=?",job);
+            else api.db.update("UPDATE directory_disable SET attempts=attempts+1,last_attempt=now() WHERE id=?",job);
+            api.audit(ok?"DIRECTORY_SYNC_COMPLETED":"DIRECTORY_SYNC_FAILED",actor,row.get("owner_id")+":"+job);
+            return ok;
+        }));
+    }
+
+    @PostMapping("/directory/pending/{job}/retry")
+    Object retry(@PathVariable UUID job,@AuthenticationPrincipal Jwt admin){
+        return Map.of("completed",disable(job,admin.getSubject(),true));
+    }
+
+    @GetMapping("/directory/pending")
+    Object pending(@RequestParam(required=false) UUID owner){
+        return api.db.queryForList("""
+            SELECT id,owner_id,attempts,created_at,last_attempt FROM directory_disable
+            WHERE (?::uuid IS NULL OR owner_id=?) ORDER BY created_at,id LIMIT 100
+            """,owner,owner);
+    }
+
+    @GetMapping("/directory/events")
+    Object events(@RequestParam(required=false) UUID owner,@RequestParam(required=false) Long before,
+                  @RequestParam(required=false) String type){
+        if((before!=null && before<1)||(type!=null&&!type.matches("[A-Z_]{1,64}")))throw Api.bad();
+        return api.db.queryForList("""
+            SELECT id::text AS id,created_at,event_type,owner_id,actor,detail FROM identity_event e
+            WHERE owner_id IS NOT NULL AND (?::text IS NULL OR owner_id=?)
+              AND (?::bigint IS NULL OR e.id<?) AND (?::text IS NULL OR event_type=?)
+            ORDER BY e.id DESC LIMIT 50
+            """,owner==null?null:owner.toString(),owner==null?null:owner.toString(),before,before,type,type);
     }
 
     static final String GROUPS="/scim/v2/Groups";

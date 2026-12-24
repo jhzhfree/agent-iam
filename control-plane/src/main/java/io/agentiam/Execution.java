@@ -91,8 +91,8 @@ public class Execution {
     @Transactional
     @DeleteMapping("/delegations/{id}")
     Object revoke(@PathVariable UUID id,@AuthenticationPrincipal Jwt admin){
-        var row=api.one("UPDATE task_delegation SET revoked=true WHERE id=? RETURNING id",id);
-        api.audit("TASK_REVOKED",admin.getSubject(),id.toString());
+        var row=api.one("UPDATE task_delegation SET revoked=true WHERE id=? RETURNING id,owner_id",id);
+        api.audit("TASK_REVOKED",admin.getSubject(),id+":"+row.get("owner_id"));
         return row;
     }
 

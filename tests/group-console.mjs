@@ -39,6 +39,9 @@ export async function assignFromConsole(chromium,dir,app,agent,scopes){
     await directory.getByText('Linked',{exact:true}).waitFor()
     console.log('IAM console linked the directory user to the selected binding')
     console.log('IAM console created and assigned an application group')
+    await page.locator("nav").getByText("Identity events").click()
+    await page.locator("#identity-events tbody").getByText("DIRECTORY_LINKED").first().waitFor()
+    console.log("Console identity event timeline passed")
   }finally{
     await browser.close()
     server.httpServer.close()

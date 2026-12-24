@@ -29,7 +29,7 @@ class DirectoryTest {
             try{
                 db.execute("SET search_path TO "+schema);
                 var migrations=new ResourceDatabasePopulator();
-                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps","V10__workforce_policy","V11__delegated_access"))
+                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps","V10__workforce_policy","V11__delegated_access","V12__identity_events"))
                     migrations.addScript(new ClassPathResource("db/migration/"+name+".sql"));
                 migrations.execute(source);
                 var settings=new Settings();
@@ -63,6 +63,18 @@ class DirectoryTest {
                 db.execute("ALTER TABLE audit_event ADD CONSTRAINT no_offboarding CHECK (event_type <> 'DIRECTORY_OFFBOARDED')");
                 assertThrows(org.springframework.dao.DataAccessException.class,()->directory.patch(owner,version,active(false),admin));
                 verifyNoInteractions(kc);
+                assertTrue(((List<?>)directory.pending(owner)).isEmpty());
+                UUID colleague=UUID.randomUUID();
+                api.audit("TASK_REQUESTED","operator",UUID.randomUUID()+":"+UUID.randomUUID()+":"+colleague+":"+owner);
+                assertTrue(((List<?>)directory.events(owner,null,"TASK_REQUESTED")).isEmpty());
+                assertFalse(directory.events(colleague,null,"TASK_REQUESTED").toString().contains(owner.toString()));
+                for(int i=0;i<51;i++)api.audit("WORKFORCE_ACCESS_DENIED",owner.toString(),"crm:REVIEW_REQUIRED");
+                var page=(List<?>)directory.events(owner,null,"WORKFORCE_ACCESS_DENIED");
+                assertEquals(50,page.size());
+                long before=Long.parseLong((String)((Map<?,?>)page.getLast()).get("id"));
+                var older=(List<?>)directory.events(owner,before,"WORKFORCE_ACCESS_DENIED");
+                assertEquals(1,older.size());
+                assertFalse(page.contains(older.getFirst()));
                 api.grant(agent,app,"API_KEY");
                 assertEquals(3,db.queryForObject("SELECT count(*) FROM api_key WHERE enabled",Integer.class));
                 db.execute("ALTER TABLE audit_event DROP CONSTRAINT no_offboarding");
@@ -76,8 +88,22 @@ class DirectoryTest {
                 api.grant(agent,untouched,"API_KEY");
                 assertEquals(1,db.queryForObject("SELECT count(*) FROM api_key WHERE enabled",Integer.class));
                 var off=disabled.getHeaders().getETag();
-                assertEquals("OK",directory.patch(owner,off,active(false),admin).getHeaders().getFirst("X-Keycloak-Sync"));
+                var jobs=(List<?>)directory.pending(owner);
+                assertEquals(1,jobs.size());
+                UUID job=(UUID)((Map<?,?>)jobs.getFirst()).get("id");
+                assertEquals(1,((Map<?,?>)jobs.getFirst()).get("attempts"));
+                assertTrue(((List<?>)directory.pending(UUID.randomUUID())).isEmpty());
+                var failures=(List<?>)directory.events(owner,null,"DIRECTORY_SYNC_FAILED");
+                assertEquals(1,failures.size());
+                long cursor=Long.parseLong((String)((Map<?,?>)failures.getFirst()).get("id"));
+                assertTrue(((List<?>)directory.events(owner,cursor,"DIRECTORY_SYNC_FAILED")).isEmpty());
+                assertEquals(Map.of("completed",true),directory.retry(job,admin));
+                assertTrue(((List<?>)directory.pending(null)).isEmpty());
+                assertEquals(409,assertThrows(ResponseStatusException.class,()->directory.retry(job,admin)).getStatusCode().value());
                 verify(kc,times(2)).disable("client");
+                assertEquals(1,((List<?>)directory.events(owner,null,"DIRECTORY_SYNC_COMPLETED")).size());
+                assertEquals("OK",directory.patch(owner,off,active(false),admin).getHeaders().getFirst("X-Keycloak-Sync"));
+                verify(kc,times(3)).disable("client");
                 directory.patch(owner,off,active(true),admin);
                 assertThrows(ResponseStatusException.class,()->api.grant(agent,app,"DPOP"));
                 assertThrows(ResponseStatusException.class,()->directory.link(owner,agent,app,link,admin));

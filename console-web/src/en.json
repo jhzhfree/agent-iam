@@ -172,5 +172,11 @@
   "reviewPENDING": "Pending",
   "reviewAPPROVED": "Approved",
   "reviewDENIED": "Denied",
-  "reviewEXPIRED": "Expired"
+  "reviewEXPIRED": "Expired",
+  "identity": "Identity events",
+  "pendingDisable": "Pending Agent client disables (oldest 100)",
+  "attempts": "Attempts",
+  "retryDisable": "Retry disable",
+  "newer": "Newer",
+  "older": "Older"
 }
