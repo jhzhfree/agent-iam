@@ -32,6 +32,14 @@ import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm;
    .authorizeHttpRequests(x->x.anyRequest().authenticated())
    .oauth2ResourceServer(x->x.jwt(j->j.decoder(decoder))).build();
  }
+ @Bean @org.springframework.core.annotation.Order(3)
+ SecurityFilterChain syncChain(HttpSecurity http,Settings s)throws Exception{
+  var decoder=decoder(s.adminIssuer,s.internal+"/realms/management/protocol/openid-connect/certs","agentiam-sync");
+  return http.securityMatcher("/api/v1/sync/scim/v2/**").csrf(c->c.disable())
+   .sessionManagement(x->x.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+   .authorizeHttpRequests(x->x.anyRequest().authenticated())
+   .oauth2ResourceServer(x->x.jwt(j->j.decoder(decoder))).build();
+ }
  @Bean SecurityFilterChain chain(HttpSecurity http,Settings s)throws Exception{
   JwtDecoder admin=decoder(s.adminIssuer,s.internal+"/realms/management/protocol/openid-connect/certs","agentiam-control");
   http.csrf(c->c.disable()).sessionManagement(x->x.sessionCreationPolicy(SessionCreationPolicy.STATELESS)).authorizeHttpRequests(x->x.requestMatchers("/api/v1/admin/**").access((authentication,context)->{var a=authentication.get(); if(!(a instanceof org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken t))return new org.springframework.security.authorization.AuthorizationDecision(false);var roles=t.getToken().getClaimAsMap("realm_access");return new org.springframework.security.authorization.AuthorizationDecision("agentiam-console".equals(t.getToken().getClaimAsString("azp"))&&roles!=null&&roles.get("roles") instanceof java.util.Collection<?> r&&r.contains("platform-admin"));}).requestMatchers("/api/v1/enrollment/**","/api/v1/verify","/health").permitAll().anyRequest().denyAll()).oauth2ResourceServer(x->x.jwt(j->j.decoder(admin)));

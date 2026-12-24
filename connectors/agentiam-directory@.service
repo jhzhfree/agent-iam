@@ -1,0 +1,18 @@
+[Unit]
+Description=Agent IAM directory sync for %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+LoadCredential=bind:/etc/agentiam/%i.bind
+LoadCredential=sync:/etc/agentiam/%i.sync
+LoadCredential=settings:/etc/agentiam/%i.json
+ExecStart=/usr/bin/env /opt/agentiam/.venv/bin/python -B /opt/agentiam/connectors/scheduled.py %i %d/settings
+TimeoutStartSec=12min
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectHome=yes
+NoNewPrivileges=yes
+UMask=0077

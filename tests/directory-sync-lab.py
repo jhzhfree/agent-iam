@@ -1,13 +1,17 @@
 """Use only disposable IAM on loopback. Read the lab admin token from stdin."""
-import sys
+import sys, os, time
+from urllib.error import HTTPError
 from pathlib import Path
 from urllib.request import build_opener
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'connectors'))
-from directory_sync import sync_groups, normalize, reconcile, transport, NoRedirect
+from directory_sync import credentials, sync_groups, normalize, reconcile, transport, NoRedirect
 
-token = sys.stdin.read()
+admin = sys.stdin.read()
+env = dict(line.split('=',1) for line in (Path(os.environ['LAB_DIR'])/'.env').read_text().splitlines())
+token = credentials(build_opener(NoRedirect()), 'http://localhost:8080/realms/management/protocol/openid-connect/token',
+                    'lab', env['IAM_SYNC_SECRET'], time.monotonic)
 send = transport(build_opener(NoRedirect()), "http://localhost:8081", token)
 groups = transport(build_opener(NoRedirect()), "http://localhost:8081", token, "Groups")
 row = {'objectGUID': [uuid4().bytes_le], 'sAMAccountName': [b'lab-ad'],
@@ -62,3 +66,24 @@ assert sync_groups(batch,send,groups)['cost'] == 1
 assert sync_groups(batch,send,groups,True)['writes'] == 1
 assert sync_groups(batch,send,groups,True)['writes'] == 0
 print('SCIM group creation, stale member rollback, removal and idempotence passed')
+
+
+def denied(call):
+    try:
+        call()
+    except HTTPError as exc:
+        assert exc.code in (401,403), exc.code
+    else:
+        raise AssertionError('expected isolation')
+
+
+admin_send = transport(build_opener(NoRedirect()), 'http://localhost:8081', admin)
+denied(lambda: transport(build_opener(NoRedirect()), 'http://localhost:8081', token())('GET'))
+foreign = dict(first, externalId='east:'+str(uuid4()), userName='east-only')
+denied(lambda: send('POST','',foreign))
+other = admin_send('POST','',foreign)
+denied(lambda: send('PATCH','/'+other['id'],{},other['meta']['version']))
+denied(lambda: groups('POST','',{'externalId':'lab:group:'+str(uuid4()),'members':[
+    {'value':other['id'],'version':other['meta']['version']}]}))
+assert send('GET','?filter=userName+eq+%22east-only%22')['Resources']==[{'occupied':True}]
+print('Machine token admin isolation, source checks and redacted login collision passed')

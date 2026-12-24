@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V3.3 目录同步服务账号与定时任务](docs/zh-CN/scheduled-sync.md)
 - [V3.2 企业目录用户组同步](docs/zh-CN/group-connector.md)
 - [V3.1 企业目录人员同步](docs/zh-CN/directory-connector.md)
 - [V3.0 管理员多因素认证与会话管理](docs/zh-CN/management-mfa.md)

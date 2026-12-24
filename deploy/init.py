@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Generate local lab credentials and realm imports. Never overwrite existing installation."""
-import json, os, pathlib, secrets
+import json, os, pathlib, secrets, re
+source=os.environ.get("DIRECTORY_SYNC_SOURCE","")
+if source and not re.fullmatch("[a-z][a-z0-9_-]{0,31}",source): raise SystemExit("Invalid directory source")
 root=pathlib.Path(__file__).resolve().parent.parent
 out=root/'deploy'/'generated'
 os.umask(0o077)
@@ -10,6 +12,7 @@ s=lambda: secrets.token_urlsafe(36)
 values={k:s() for k in ['POSTGRES_PASSWORD','KC_DB_PASSWORD','DATABASE_PASSWORD','PROVISION_SECRET','API_KEY_PEPPER','KC_BOOTSTRAP_ADMIN_PASSWORD','CONSOLE_PASSWORD']}
 values['KC_BOOTSTRAP_ADMIN_USERNAME']='bootstrap-admin'
 values['KEYCLOAK_VERSION']='26.8.2'
+if source: values["IAM_SYNC_SECRET"]=s()
 (root/'.env').write_text('\n'.join(f'{k}={v}' for k,v in values.items())+'\n')
 base={'enabled':True,'sslRequired':'none','internationalizationEnabled':True,'supportedLocales':['en','zh-CN'],'defaultLocale':'en','registrationAllowed':False,'accessTokenLifespan':300,'bruteForceProtected':True}
 agent={**base,'realm':'agents','attributes':{'allowedProtocolMapperTypesForClientAdministrators':'oidc-audience-mapper'},'clients':[{'clientId':'agentiam-provisioner','defaultClientScopes':['basic','roles'],'optionalClientScopes':['kc-admin-api'],'enabled':True,'protocol':'openid-connect','publicClient':False,'secret':values['PROVISION_SECRET'],'serviceAccountsEnabled':True,'standardFlowEnabled':False,'directAccessGrantsEnabled':False,'implicitFlowEnabled':False,'fullScopeAllowed':True}], 'users':[{'username':'service-account-agentiam-provisioner','enabled':True,'serviceAccountClientId':'agentiam-provisioner','clientRoles':{'realm-management':['manage-clients','view-users','query-users','view-clients']}}]}
@@ -43,6 +46,20 @@ admin.update(rememberMe=False, ssoSessionIdleTimeout=900, ssoSessionMaxLifespan=
              eventsEnabled=True, adminEventsEnabled=True, eventsExpiration=604800)
 (out/'workforce-realm.json').write_text(json.dumps(workforce,indent=2))
 (out/'agents-realm.json').write_text(json.dumps(agent,indent=2))
+if source:
+    client='agentiam-sync-'+source
+    admin['clients'].append({
+        'clientId':client, 'enabled':True, 'protocol':'openid-connect',
+        'publicClient':False, 'serviceAccountsEnabled':True, 'standardFlowEnabled':False,
+        'directAccessGrantsEnabled':False, 'implicitFlowEnabled':False, 'fullScopeAllowed':False,
+        'secret':values['IAM_SYNC_SECRET'], 'defaultClientScopes':['basic'],
+        'protocolMappers':[
+            {'name':'directory-audience','protocol':'openid-connect','protocolMapper':'oidc-audience-mapper',
+             'config':{'included.custom.audience':'agentiam-sync','access.token.claim':'true','id.token.claim':'false'}},
+            {'name':'directory-source','protocol':'openid-connect','protocolMapper':'oidc-hardcoded-claim-mapper',
+             'config':{'claim.name':'directory_source','claim.value':source,'jsonType.label':'String',
+                       'access.token.claim':'true','id.token.claim':'false'}}]})
+    admin['users'].append({'username':'service-account-'+client,'enabled':True,'serviceAccountClientId':client})
 (out/'management-realm.json').write_text(json.dumps(admin,indent=2))
 # Keycloak container runs non-root; copy to its private image/build context via init entrypoint volume permissions.
 for p in out.glob('*.json'): p.chmod(0o644)

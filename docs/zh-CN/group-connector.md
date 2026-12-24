@@ -39,4 +39,4 @@
 
 ### 70.2 验收与部署边界
 
-从工程根目录执行 .venv/bin/python -m unittest discover -s connectors。模拟目录验证直接成员解析、错误组标识、未知引用、混合来源、预算、清空保护和过期成员。隔离联调通过真实 IAM SCIM 接口验证建组、过期版本回滚、移除与重复运行。生产需另行验证目录权限、实际 DN 格式、主组及嵌套组业务需求。当前只同步显式 member 引用，不解析 AD primaryGroupID，不自动创建组织树，不提供后台调度。
+从工程根目录执行 .venv/bin/python -m unittest discover -s connectors。模拟目录验证直接成员解析、错误组标识、未知引用、混合来源、预算、清空保护和过期成员。隔离联调通过真实 IAM SCIM 接口验证建组、过期版本回滚、移除与重复运行。生产需另行验证目录权限、实际 DN 格式、主组及嵌套组业务需求。当前只同步显式 member 引用，不解析 AD primaryGroupID，不自动创建组织树，后台调度见第 72 章。

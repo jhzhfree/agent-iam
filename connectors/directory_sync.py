@@ -212,6 +212,36 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
+def machine_token(config, secret):
+    import time
+    url = config['token_url']
+    parsed = parse.urlsplit(url)
+    if (parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None or
+            parsed.query or parsed.fragment or not secret or not re.fullmatch('[a-z][a-z0-9_-]{0,31}', config['source'])):
+        raise ValueError('invalid token endpoint')
+    opener = request.build_opener(NoRedirect(), request.HTTPSHandler(
+        context=ssl.create_default_context(cafile=config.get('token_ca'))))
+    return credentials(opener, url, config['source'], secret, time.monotonic)
+
+
+def credentials(opener, url, source, secret, clock):
+    token, expires = None, 0
+    def issue():
+        nonlocal token, expires
+        now = clock()
+        if now >= expires:
+            body = parse.urlencode({'grant_type': 'client_credentials',
+                                    'client_id': 'agentiam-sync-' + source, 'client_secret': secret})
+            with opener.open(request.Request(url, data=body.encode()), timeout=15) as response:
+                result = json.load(response)
+            if result['token_type'].lower() != 'bearer' or not result['access_token']:
+                raise ValueError('invalid service token')
+            token = result['access_token']
+            expires = now + max(0, int(result['expires_in']) - 30)
+        return token
+    return issue
+
+
 def scim(origin, token, ca=None, resource='Users'):
     url = parse.urlsplit(origin)
     if (url.scheme != 'https' or not url.hostname or url.username is not None or
@@ -225,10 +255,11 @@ def transport(opener, origin, token, resource='Users'):
     if resource not in ('Users', 'Groups'):
         raise ValueError('invalid resource')
     def send(method, path='', data=None, version=None):
-        headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/scim+json'}
+        prefix = '/api/v1/sync/' if callable(token) else '/api/v1/admin/'
+        headers = {'Authorization': 'Bearer ' + (token() if callable(token) else token), 'Content-Type': 'application/scim+json'}
         if version:
             headers['If-Match'] = version
-        req = request.Request(origin + '/api/v1/admin/scim/v2/' + resource + path,
+        req = request.Request(origin + prefix + 'scim/v2/' + resource + path,
                               None if data is None else json.dumps(data).encode(), headers, method=method)
         with opener.open(req, timeout=30) as response:
             if response.headers.get('X-Keycloak-Sync') == 'FAILED':
@@ -302,9 +333,11 @@ if __name__ == '__main__':
     try:
         with open(args.config, encoding='utf-8') as f:
             config = json.load(f)
-        client = scim(config['iam'], os.environ['IAM_ADMIN_TOKEN'], config.get('iam_ca'))
+        auth = (machine_token(config, os.environ['IAM_SYNC_SECRET']) if 'token_url' in config
+                else os.environ['IAM_ADMIN_TOKEN'])
+        client = scim(config['iam'], auth, config.get('iam_ca'))
         if args.groups:
-            api = scim(config['iam'], os.environ['IAM_ADMIN_TOKEN'], config.get('iam_ca'), 'Groups')
+            api = scim(config['iam'], auth, config.get('iam_ca'), 'Groups')
             result = sync_groups(read_ldap(config, True), client, api, args.apply, args.limit, args.allow_clear)
         else:
             result = reconcile(read_ldap(config), client, args.apply, args.limit)

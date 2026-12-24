@@ -19,7 +19,7 @@ AD 仅识别账号禁用位，临时锁定、密码过期、账户到期和记�
 
 从 agent-iam 根目录执行 python3 -m venv .venv，然后执行 .venv/bin/python -m pip install -r connectors/requirements.txt。复制 connectors/ad.example.json 或 connectors/ldap.example.json 至受控配置目录，替换域名、查询范围、只读绑定账号和可信 CA 路径。未指定 CA 时使用系统信任库。通用 LDAP 示例的 accountEnabled 为示意字段，必须按企业实际 schema 设置。目录需支持分页且只返回所选范围的人员，遇到转介将停止。
 
-由受控进程注入 LDAP_BIND_PASSWORD 和短期 IAM_ADMIN_TOKEN。当前使用管理域控制台的管理员令牌，须满足平台管理角色和受众约束。禁止将令牌或密码写入配置、命令行参数、日志或代码仓库。建议小范围试点，按令牌有效期分批。尚无独立最小权限同步服务账号。
+由受控进程注入 LDAP_BIND_PASSWORD 和短期 IAM_ADMIN_TOKEN。当前使用管理域控制台的管理员令牌，须满足平台管理角色和受众约束。禁止将令牌或密码写入配置、命令行参数、日志或代码仓库。建议小范围试点，按令牌有效期分批。推荐使用第 71 章的独立服务账号。
 
 执行 .venv/bin/python connectors/directory_sync.py /etc/iam/east.json 预览。检查 counts、changes 中的来源标识和动作。确认后追加 --apply --limit 20 执行。默认上限为 20 条写入，超限整批拒绝。执行时重新读取目录，预览不会冻结上游数据。每次运行只处理一个来源，不应并发执行同一来源的同步。
 
@@ -40,4 +40,4 @@ PATCH 携带 IAM 当前 meta.version 作为 If-Match。版本冲突、HTTP 异�
 
 运行 .venv/bin/python connectors/test_directory_sync.py 验证模拟 LDAP 分页、AD 标识转换、缺少部门时的停用、同名冲突、空快照和写入上限。隔离联调 tests/run-keycloak-proxy.sh 将合成 AD 属性送入真实 IAM SCIM 接口，核查新增、重复同步、转岗、停用及重新启用拦截。实验回环 HTTP 仅用于隔离测试，连接器命令要求 HTTPS。
 
-生产接入需独立验证企业 LDAPS 证书链、账号权限、分页完整性、实际字段及源数据时效。用户组同步见第 69 章。当前尚无目录变更游标、缺失人员清单或后台定时任务。同步结果包含标识符，应按人员数据限制留存和访问。
+生产接入需独立验证企业 LDAPS 证书链、账号权限、分页完整性、实际字段及源数据时效。用户组同步见第 69 章。定时任务见第 72 章。当前尚无目录变更游标或缺失人员清单。同步结果包含标识符，应按人员数据限制留存和访问。
