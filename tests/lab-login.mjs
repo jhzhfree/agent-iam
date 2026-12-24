@@ -60,18 +60,16 @@ export async function login(chromium, directory, username='operator') {
     }
     page.setDefaultTimeout(10000)
     if(password===initial){
-      if(staff){
-        await page.locator('#totp, #password-new').first().waitFor()
-        if(await page.locator('#totp').count())await enrollFactor(page,username)
-      }
+      await page.locator('#totp, #password-new').first().waitFor()
+      if(await page.locator('#totp').count())await enrollFactor(page,username)
       const next=randomBytes(36).toString('base64url')
       await page.fill('#password-new',next)
       await page.fill('#password-confirm',next)
       await page.click('input[type=submit],button[type=submit]')
       writeFileSync(passwordFile,next,{mode:0o600,flag:'wx'})
-      if(staff && !authenticators.has(username))await enrollFactor(page,username)
+      if(!authenticators.has(username))await enrollFactor(page,username)
     }
-    if(staff && password!==initial)await verifyFactor(page,username)
+    if(password!==initial)await verifyFactor(page,username)
     await page.waitForURL(redirect_uri+'**')
     const callback=new URL(page.url()).searchParams
     assert.equal(callback.get('state'),state)

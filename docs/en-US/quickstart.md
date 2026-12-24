@@ -13,7 +13,7 @@ docker compose ps
 curl -f http://localhost:8081/health
 ```
 
-Open `http://localhost:5173`, sign in as `operator` using the generated `CONSOLE_PASSWORD` in `.env`, and change the initial password. Select English or Chinese. Register an application with resource URI `http://localhost:8090/mcp` and authentication mode Both. Save the one-time application verifier secret. Create an agent, bind it to local demo user `ops` and grant `bastion:asset:read`.
+Open `http://localhost:5173`, sign in as `operator` using the generated `CONSOLE_PASSWORD` in `.env`, then enroll a TOTP authenticator and change the initial password. Select English or Chinese. Register an application with resource URI `http://localhost:8090/mcp` and authentication mode Both. Save the one-time application verifier secret. Create an agent, bind it to local demo user `ops` and grant `bastion:asset:read`.
 
 Start the demo resource in a separate terminal using `APP_ID`, `APP_SECRET`, `CONTROL_BASE=http://localhost:8081`, `RESOURCE_URL=http://localhost:8090/mcp`, `AGENT_ISSUER=http://localhost:8080/realms/agents`, then `node examples/demo-mcp/server.mjs`. Obtain credentials from the admin console and set them using a safe local secret mechanism, not command-line arguments or source code.
 

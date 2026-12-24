@@ -22,21 +22,25 @@ portal={**admin['clients'][0], 'clientId':'agentiam-portal','fullScopeAllowed':F
             'access.token.claim':'true','id.token.claim':'false'}}]}
 workforce={**base,'realm':'workforce','clients':[portal],'users':[],'eventsEnabled':True,
            'adminEventsEnabled':True,'eventsExpiration':604800}
-# Require both factors on a fresh workforce browser login. Existing SSO uses the realm cookie.
-workforce.update(
-    otpPolicyType='totp', otpPolicyAlgorithm='HmacSHA1', otpPolicyDigits=6,
-    otpPolicyPeriod=30, otpPolicyLookAheadWindow=1, otpPolicyCodeReusable=False,
-    browserFlow='workforce-browser',
-    authenticationFlows=[
-        {'alias':'workforce-browser','providerId':'basic-flow','topLevel':True,'builtIn':False,
-         'authenticationExecutions':[
-             {'authenticator':'auth-cookie','authenticatorFlow':False,'requirement':'ALTERNATIVE','priority':10},
-             {'flowAlias':'workforce-factors','authenticatorFlow':True,'requirement':'ALTERNATIVE','priority':20}]},
-        {'alias':'workforce-factors','providerId':'basic-flow','topLevel':False,'builtIn':False,
-         'authenticationExecutions':[
-             {'authenticator':'auth-username-password-form','authenticatorFlow':False,'requirement':'REQUIRED','priority':10},
-             {'authenticator':'auth-otp-form','authenticatorFlow':False,'requirement':'REQUIRED','priority':20}]}
-    ])
+# Each human realm owns its browser flow. Workload clients do not use it.
+for realm in (workforce, admin):
+    prefix=realm['realm']
+    realm.update(
+        otpPolicyType='totp', otpPolicyAlgorithm='HmacSHA1', otpPolicyDigits=6,
+        otpPolicyPeriod=30, otpPolicyLookAheadWindow=1, otpPolicyCodeReusable=False,
+        browserFlow=prefix+'-browser',
+        authenticationFlows=[
+            {'alias':prefix+'-browser','providerId':'basic-flow','topLevel':True,'builtIn':False,
+             'authenticationExecutions':[
+                 {'authenticator':'auth-cookie','authenticatorFlow':False,'requirement':'ALTERNATIVE','priority':10},
+                 {'flowAlias':prefix+'-factors','authenticatorFlow':True,'requirement':'ALTERNATIVE','priority':20}]},
+            {'alias':prefix+'-factors','providerId':'basic-flow','topLevel':False,'builtIn':False,
+             'authenticationExecutions':[
+                 {'authenticator':'auth-username-password-form','authenticatorFlow':False,'requirement':'REQUIRED','priority':10},
+                 {'authenticator':'auth-otp-form','authenticatorFlow':False,'requirement':'REQUIRED','priority':20}]}
+        ])
+admin.update(rememberMe=False, ssoSessionIdleTimeout=900, ssoSessionMaxLifespan=28800,
+             eventsEnabled=True, adminEventsEnabled=True, eventsExpiration=604800)
 (out/'workforce-realm.json').write_text(json.dumps(workforce,indent=2))
 (out/'agents-realm.json').write_text(json.dumps(agent,indent=2))
 (out/'management-realm.json').write_text(json.dumps(admin,indent=2))

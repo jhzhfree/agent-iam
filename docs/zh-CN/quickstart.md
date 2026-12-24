@@ -19,7 +19,7 @@ curl -f http://localhost:8080/realms/agents/.well-known/openid-configuration
 
 生成 `.env` 与 `deploy/generated` 包含本地秘密：目录 0700，.env 0600；Realm 导入文件由 Docker 直接只读挂载，文件权限为容器可读，禁止共享该目录。首次 `python3 deploy/init.py` 不会覆盖已有秘密。Keycloak 采用 26.8.2 tag，尚未锁 digest。PostgreSQL 自动初始化 `keycloak` 与 `agentiam` 两个库及独立账号。控制面 Flyway 管理产品库；Keycloak 原生管理自己的库。若初始化后重新生成环境或删除数据卷，会丢失全部实验身份，禁止对真实部署执行。
 
-管理台：`http://localhost:5173`。登录 `operator`，初始密码从本机 `.env` 的 `CONSOLE_PASSWORD` 读取，首次登录修改。Keycloak 管理台：`http://localhost:8080/admin`，账号为 `.env` 的 `KC_BOOTSTRAP_ADMIN_USERNAME`，只用于初始化与修复。管理员 Realm 为 `management`，Agent Realm 为 `agents`；管理 API 要求管理 Realm JWT、目标 audience `agentiam-control`、azp `agentiam-console` 及 `platform-admin` 角色。Agent token 不得访问管理 API。
+管理台：`http://localhost:5173`。登录 `operator`，初始密码从本机 `.env` 的 `CONSOLE_PASSWORD` 读取，首次登录请绑定 TOTP 认证器并修改密码。Keycloak 管理台：`http://localhost:8080/admin`，账号为 `.env` 的 `KC_BOOTSTRAP_ADMIN_USERNAME`，只用于初始化与修复。管理员 Realm 为 `management`，Agent Realm 为 `agents`；管理 API 要求管理 Realm JWT、目标 audience `agentiam-control`、azp `agentiam-console` 及 `platform-admin` 角色。Agent token 不得访问管理 API。
 
 ## 3. 在管理台创建应用和 Agent
 

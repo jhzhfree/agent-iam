@@ -23,6 +23,27 @@ class TemplateTest(unittest.TestCase):
             subprocess.run([sys.executable, deploy / 'init.py'], stdout=subprocess.DEVNULL, check=True)
             cls.realm = json.loads((deploy / 'generated/workforce-realm.json').read_text())
 
+            cls.admin = json.loads((deploy / 'generated/management-realm.json').read_text())
+            cls.agents = json.loads((deploy / 'generated/agents-realm.json').read_text())
+
+    def test_realm_isolation(self):
+        self.assertEqual(validate(self.admin, 'management'), [])
+        self.assertTrue(validate(self.admin, 'workforce'))
+        self.assertTrue(validate(self.realm, 'management'))
+        self.assertNotIn('browserFlow', self.agents)
+        self.assertFalse(self.agents['clients'][0]['standardFlowEnabled'])
+
+    def test_admin_policy(self):
+        for key, value in [('rememberMe', True), ('ssoSessionIdleTimeout', 901),
+                           ('ssoSessionMaxLifespan', 28801), ('accessTokenLifespan', 0),
+                           ('adminEventsEnabled', False), ('eventsEnabled', False),
+                           ('browserFlow', 'workforce-browser')]:
+            with self.subTest(setting=key):
+                self.assertTrue(validate({**self.admin, key: value}, 'management'))
+        candidate = deepcopy(self.admin)
+        candidate['authenticationFlows'][1]['authenticationExecutions'].pop()
+        self.assertTrue(validate(candidate, 'management'))
+
     def test_default(self):
         self.assertEqual(validate(self.realm), [])
 

@@ -44,6 +44,7 @@ for port in (8080,8081,18443):
         s.bind(('127.0.0.1',port))
 PY
 python3 deploy/check-workforce-mfa.py "$LAB_DIR/deploy/generated/workforce-realm.json"
+python3 deploy/check-workforce-mfa.py "$LAB_DIR/deploy/generated/management-realm.json" management
 export POSTGRES_PASSWORD=$(openssl rand -hex 32)
 pg=$(docker run --rm -d --name "$tag-pg" -e POSTGRES_DB=iam -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:17.6-bookworm@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3)
 containers+=("$pg")

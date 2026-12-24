@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V3.0 管理员多因素认证与会话管理](docs/zh-CN/management-mfa.md)
 - [V2.9 员工浏览器多因素认证](docs/zh-CN/workforce-mfa.md)
 - [V2.8 撤权自动重试与告警](docs/zh-CN/disable-retry.md)
 - [V2.7 身份事件与撤权重试](docs/zh-CN/identity-events.md)
@@ -34,7 +35,7 @@ docker compose up -d --build
 docker compose ps
 ```
 
-打开 `http://localhost:5173`，用户名 `operator`，初始密码见生成的私有 `.env` 中 `CONSOLE_PASSWORD`，首次登录修改密码。Keycloak 管理端点 `http://localhost:8080/admin`，控制面 `http://localhost:8081/health`。全部宿主机端口绑定 loopback。此 Compose 不提供 TLS、生产级 Redis ACL、完整运维与高可用；禁止暴露公网或用于真实生产堡垒机。
+打开 `http://localhost:5173`，用户名 `operator`，初始密码见生成的私有 `.env` 中 `CONSOLE_PASSWORD`，首次登录请绑定 TOTP 认证器并修改密码。Keycloak 管理端点 `http://localhost:8080/admin`，控制面 `http://localhost:8081/health`。全部宿主机端口绑定 loopback。此 Compose 不提供 TLS、生产级 Redis ACL、完整运维与高可用；禁止暴露公网或用于真实生产堡垒机。
 
 ## 已实际执行的离线测试
 
