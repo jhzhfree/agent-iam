@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFileSync,writeFileSync,existsSync} from 'node:fs'
 import {randomUUID,randomBytes} from 'node:crypto'
-import {request} from 'node:https'
+import {request,createServer as httpsServer} from 'node:https'
 import {login} from './lab-login.mjs'
 import {AgentClient,enroll,generateKeys,proof,saveIdentity} from '../sdk/typescript/src/index.ts'
 
@@ -404,7 +404,36 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
       await page.locator('#traceSteps').getByText(/HANDOFF_AUTHORIZED/).first().waitFor()
       assert.match(await page.locator('#traceSummary').innerText(),/无独立业务回执/)
       assert.doesNotMatch(await page.locator('#traceContent').innerText(),/review maintenance|accepted|arguments_hash/)
+      const deliveries=new Set()
+      const receiver=httpsServer({cert:readFileSync(env.SEC_CERT),key:readFileSync(env.SEC_KEY)},async(req,res)=>{
+        let body=''
+        for await(const chunk of req)body+=chunk
+        const alert=JSON.parse(body)
+        assert.equal(alert.tenant,analyst.tenant_id)
+        assert.equal(alert.severity,'CRITICAL')
+        assert.deepEqual(Object.keys(alert).sort(),['category','created','incident_id','reason','severity','tenant'])
+        assert.match(req.headers['x-alert-signature'],/^sha256=[0-9a-f]{64}$/)
+        assert.ok(!deliveries.has(alert.incident_id))
+        deliveries.add(alert.incident_id)
+        res.writeHead(204).end()
+      })
+      receiver.listen(0,'127.0.0.1')
+      await once(receiver,'listening')
+      try{
+        const settings={AIGW_DATABASE_URL:env.AIGW_DATABASE_URL,SSL_CERT_FILE:env.SEC_CLIENT_CA,
+          SEC_ALERT_TENANT:analyst.tenant_id,SEC_ALERT_SECRET:randomBytes(32).toString('hex'),
+          SEC_ALERT_URL:'https://127.0.0.1:'+receiver.address().port+'/',SEC_ALERT_SINCE:new Date(Date.now()-3600000).toISOString()}
+        for(let i=0;i<2;i++){
+          const job=spawn(dir+'/guardrails',['notify'],{env:settings,stdio:'inherit'})
+          assert.equal((await once(job,'exit'))[0],0)
+        }
+        assert.ok(deliveries.size>0)
+      }finally{receiver.close()}
       await page.locator('[data-page=incidents]').click()
+      await page.locator('#deliveryCounts .SENT').click()
+      await page.locator('#incList .delivery.SENT').first().waitFor()
+      await page.locator('#deliveryCounts .SENT').click()
+      console.log('Signed HTTPS alert delivery, deduplication and console filter passed')
       await page.fill('#riskValue','3')
       await page.locator('#riskForm button').click()
       await page.locator('#riskTitle').filter({hasText:'至少 3 次'}).waitFor()
