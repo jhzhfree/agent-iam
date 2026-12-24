@@ -30,7 +30,7 @@ export async function assignFromConsole(chromium,dir,app,agent,scopes){
     const candidate={scope:'proxy:api:orders',execution_mode:'on_behalf_of',route_hash:'a'.repeat(64)}
     const row={...candidate,sources:['api:list'],issues:['UNMANAGED'],required:false,verified:false}
     const workload={app,agent,rows:[row,{...row,scope:'proxy:api:other',issues:['UNMANAGED','OCTOP_MODE']}],unmapped:['mcp:missing']}
-    const upload=workloads=>assetsPanel.locator('[type=file]').setInputFiles({name:'report.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({workloads}))})
+    const upload=(workloads,workflow_links=[])=>assetsPanel.locator('[type=file]').setInputFiles({name:'report.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({workloads,workflow_links}))})
     await upload([{...workload,app:'other'}])
     await assetsPanel.getByText('Application absent from report').waitFor()
     await upload([workload])
@@ -49,6 +49,18 @@ export async function assignFromConsole(chromium,dir,app,agent,scopes){
     await assetsPanel.getByText(/Invalid report/).waitFor()
     assert.equal(await assetsPanel.locator('tbody tr').count(),0)
     console.log('Inventory application isolation, gap filtering and plan export passed')
+    const edge={app,user:7,octop:'sales',agent,cron:'daily',enabled:true,server:'erp',scope:'',issues:['SERVER_UNMAPPED'],id:'c'.repeat(64)}
+    await upload([workload],[edge,{...edge,app:'other',cron:'hidden'}])
+    const workflows=page.locator('#workflow-assets')
+    await workflows.getByText('SERVER_UNMAPPED').waitFor()
+    assert.equal(await workflows.locator('tbody tr').count(),1)
+    await workflows.locator('input[type=search]').fill('hidden')
+    assert.equal(await workflows.locator('tbody tr').count(),0)
+    const review=page.waitForEvent('download')
+    await workflows.locator('button').click()
+    const {app:ignored,...item}=edge
+    assert.deepEqual(JSON.parse(readFileSync(await (await review).path(),'utf8')),{app,tasks:[item]})
+    console.log('Workflow isolation, search and review export passed')
     const baseline=page.locator('#coverage form')
     await baseline.locator('input').nth(0).fill(agent)
     await baseline.locator('input').nth(1).fill('proxy:mcp:inventory-check')

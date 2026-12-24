@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V3.9 Octop 工作流关系核对与整改](docs/zh-CN/workflow-inventory.md)
 - [V3.8 资产核对控制台与纳管计划](docs/zh-CN/asset-console.md)
 - [V3.7 企业 AI 资产核对与批量纳管](docs/zh-CN/asset-sync.md)
 - [V3.6 强制防护清单与证据覆盖率](docs/zh-CN/coverage.md)

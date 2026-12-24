@@ -1,4 +1,8 @@
 {
+  "wfTitle": "Workflow configuration",
+  "wfHint": "Flagged links / total links. Configuration does not prove invocation. Export includes every flagged link in this application.",
+  "wfExport": "Export all review items",
+  "wfCron": "Scheduled job",
   "assetTitle": "Asset review and onboarding",
   "assetHelp": "Reports stay local. Only the current application is shown. Check sources and fingerprints. Filters preserve selections. Run the connector to recheck and apply the plan.",
   "assetFile": "Load inventory report (JSON)",

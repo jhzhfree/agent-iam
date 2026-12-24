@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import WorkflowInventory from './WorkflowInventory.vue'
 import {computed,ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 const props=defineProps<{app:string}>()
 const {t}=useI18n()
 type Row={agent:string;scope:string;sources:string[];issues:string[];execution_mode:string|null;route_hash:string|null;required:boolean;verified:boolean}
+const edges=ref<InstanceType<typeof WorkflowInventory>['$props']['edges']>([])
 const rows=ref<Row[]>([]), selected=ref<Row[]>([])
 const query=ref(''), filter=ref('all'), ticket=ref(''), status=ref(''), filename=ref('')
 const counts=computed(()=>{
@@ -22,7 +24,7 @@ async function load(e:Event){
  const file=input.files?.[0]
  if(!file)return
  input.value=''
- rows.value=[];selected.value=[];query.value='';ticket.value='';filter.value='all';filename.value=''
+ edges.value=[];rows.value=[];selected.value=[];query.value='';ticket.value='';filter.value='all';filename.value=''
  status.value='readingAssets'
  try{
   if(file.size>8388608)throw Error()
@@ -47,6 +49,18 @@ async function load(e:Event){
    for(const source of w.unmapped)next.push({agent:w.agent,scope:'',sources:[source],issues:['UNMAPPED'],required:false,verified:false,execution_mode:null,route_hash:null})
   }
   if(!agents.size){status.value='wrongAssets';return}
+  const links=report.workflow_links??[]
+  if(!Array.isArray(links))throw Error()
+  const local=links.filter(e=>e.app===props.app)
+  const ids=new Set<string>()
+  for(const e of local){
+   if(!Number.isSafeInteger(e.user)||typeof e.enabled!=='boolean'||!strings(e.issues)||
+      ![e.id,e.octop,e.agent,e.scope,e.cron,e.server].every(v=>typeof v==='string')||
+      !/^[a-f0-9]{64}$/.test(e.id)||ids.has(e.id))throw Error()
+   ids.add(e.id)
+  }
+  edges.value=local.map(({user,enabled,issues,id,octop,agent,scope,cron,server})=>
+   ({user,enabled,issues,id,octop,agent,scope,cron,server}))
   filename.value=file.name;rows.value=next;status.value=next.length?'':'noAssets'
  }catch{status.value='invalidAssets'}
 }
@@ -66,6 +80,7 @@ const valid=computed(()=>/^[a-zA-Z0-9_.:-]{1,128}$/.test(ticket.value))
   <p>{{t('assetHelp')}}</p>
   <label>{{t('assetFile')}} <input type="file" accept=".json" :disabled="status==='readingAssets'" @change="load"></label>
   <p role="status" v-if="status">{{t(status)}}</p>
+  <WorkflowInventory v-if="edges.length" :app="app" :edges="edges" />
   <template v-if="rows.length">
    <p>{{filename}} · {{app}}</p>
    <div class="metrics"><div v-for="(label,i) in ['assetTotal','assetIssues','assetRate','assetPicked']" :key="label">

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import ssl
+import sqlite3
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -208,8 +209,19 @@ def run(config, apply=False, document=None):
     result = dict(workloads=reports, required=sum(r['required'] for r in rows),
                   verified=sum(r['verified'] for r in rows), aligned=sum(not r['issues'] for r in rows),
                   gaps=sum(bool(r['issues']) for r in rows)+sum(len(r['unmapped']) for r in reports))
-    if config.get('previous'):
-        before = index(read(config['previous']))
+    previous = read(config['previous']) if config.get('previous') else None
+    if 'workflow_sources' in config:
+        from workflow_inventory import discover, changes
+        sources = config['workflow_sources']
+        if not isinstance(sources,list) or not sources:
+            raise ValueError('missing workflow sources')
+        links = discover(sources,reports)
+        result['workflow_links'] = links
+        result['workflow_reviews'] = sum(bool(r['issues']) for r in links)
+        if previous is not None and 'workflow_links' in previous:
+            result['workflow_changes'] = changes(previous['workflow_links'],links)
+    if previous is not None:
+        before = index(previous)
         after = index(result)
         if before.keys() != after.keys():
             raise ValueError('workload set changed')
@@ -240,7 +252,7 @@ if __name__ == '__main__':
         output = run(read(args.config), args.apply, document)
     except PlanError as exc:
         sys.exit('Plan rejected before writing: '+str(exc))
-    except (OSError, ValueError, KeyError, AttributeError, TypeError, http.client.HTTPException) as exc:
+    except (sqlite3.Error, OSError, ValueError, KeyError, AttributeError, TypeError, http.client.HTTPException) as exc:
         sys.exit('Inventory failed ('+type(exc).__name__+'). Recheck inputs and IAM before retrying.')
     print(json.dumps(output, ensure_ascii=False, indent=2))
-    sys.exit(2 if output['gaps'] else 0)
+    sys.exit(2 if output['gaps'] or output.get('workflow_reviews') else 0)
