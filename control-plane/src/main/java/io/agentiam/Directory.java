@@ -284,15 +284,20 @@ public class Directory {
     private void replaceMembers(UUID id,Object members){
         if(!(members instanceof List<?> list)||list.size()>1000)throw Api.bad();
         Set<UUID> ids=new TreeSet<>();
+        Map<UUID,String> versions=new HashMap<>();
         for(Object item:list){
             if(!(item instanceof Map<?,?> entry)||(entry.containsKey("type")&&!"User".equals(entry.get("type"))))throw Api.bad();
             try{
-                if(!ids.add(UUID.fromString(text(entry,"value"))))throw Api.bad();
+                UUID user=UUID.fromString(text(entry,"value"));
+                if(!ids.add(user))throw Api.bad();
+                if(entry.containsKey("version"))versions.put(user,text(entry,"version"));
             }catch(IllegalArgumentException e){throw Api.bad();}
         }
         api.db.update("DELETE FROM directory_member WHERE group_id=?",id);
         for(UUID user:ids){
             var person=read(user,true);
+            if(versions.containsKey(user)&&!version(person).equals(versions.get(user)))
+                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
             if(!Boolean.TRUE.equals(person.get("active")))throw new ResponseStatusException(HttpStatus.CONFLICT);
             api.db.update("INSERT INTO directory_member(group_id,user_id,user_revision) VALUES(?,?,?)",id,user,person.get("revision"));
         }
@@ -321,12 +326,23 @@ public class Directory {
 
     @Transactional
     @GetMapping(value=GROUPS,produces=MEDIA)
-    Object groups(@RequestParam String filter){
+    Object groups(@RequestParam String filter,@RequestParam(defaultValue="false") boolean includeVersions){
         var match=java.util.regex.Pattern.compile("(?i)externalId +eq +\"([^\"]{1,128})\"").matcher(filter);
         if(!match.matches())throw Api.bad();
         var rows=api.db.queryForList("SELECT * FROM directory_group WHERE external_id=? FOR SHARE",match.group(1));
         return Map.of("schemas",List.of(PROTOCOL+"ListResponse"),"startIndex",1,"totalResults",rows.size(),
-            "itemsPerPage",rows.size(),"Resources",rows.stream().map(this::resource).toList());
+            "itemsPerPage",rows.size(),"Resources",rows.stream().map(row->{
+                var result=resource(row);
+                if(!includeVersions)return result;
+                var detailed=new HashMap<>(result);
+                detailed.put("members",api.db.queryForList("""
+                    SELECT m.user_id AS value,u.external_id AS "externalId",
+                      m.user_revision=u.revision AND u.active AS current
+                    FROM directory_member m JOIN directory_user u ON m.user_id=u.id
+                    WHERE m.group_id=? ORDER BY m.user_id
+                    """,row.get("id")));
+                return detailed;
+            }).toList());
     }
 
     @Transactional

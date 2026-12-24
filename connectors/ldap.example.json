@@ -5,5 +5,11 @@
   "base_dn": "ou=people,dc=example,dc=org",
   "bind_dn": "uid=iam-reader,ou=services,dc=example,dc=org",
   "active_attribute": "accountEnabled",
-  "iam": "https://iam.example.org"
+  "iam": "https://iam.example.org",
+  "groups": [
+    {
+      "dn": "cn=support,ou=groups,dc=example,dc=org",
+      "uuid": "19f744a3-a08c-43fe-9316-a582aa000001"
+    }
+  ]
 }

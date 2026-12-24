@@ -6,5 +6,11 @@
   "bind_dn": "CN=IAM Reader,OU=Service,DC=example,DC=org",
   "ldap_ca": "/etc/iam/directory-ca.pem",
   "iam": "https://iam.example.org",
-  "iam_ca": "/etc/iam/iam-ca.pem"
+  "iam_ca": "/etc/iam/iam-ca.pem",
+  "groups": [
+    {
+      "dn": "CN=Support,OU=Groups,DC=example,DC=org",
+      "uuid": "19f744a3-a08c-43fe-9316-a582aa000001"
+    }
+  ]
 }

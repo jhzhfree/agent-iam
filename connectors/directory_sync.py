@@ -60,7 +60,7 @@ def normalize(cfg, raw):
     return person
 
 
-def snapshot(conn, cfg):
+def snapshot(conn, cfg, by_dn=None):
     query, attrs = profile(cfg)
     cookie, seen, people = None, set(), []
     while True:
@@ -71,16 +71,126 @@ def snapshot(conn, cfg):
         for row in conn.response:
             if row['type'] != 'searchResEntry':
                 raise ValueError('incomplete LDAP search')
-            people.append(normalize(cfg, row['raw_attributes']))
+            person = normalize(cfg, row['raw_attributes'])
+            if by_dn is not None:
+                if row['dn'] in by_dn:
+                    raise ValueError('duplicate DN')
+                by_dn[row['dn']] = person
+            people.append(person)
         cookie = conn.result['controls'][PAGED]['value']['cookie']
         if cookie == b'':
+            if len({p['externalId'] for p in people}) != len(people):
+                raise ValueError('duplicate identity')
             return people
         if not isinstance(cookie, bytes) or cookie in seen:
             raise ValueError('invalid LDAP cursor')
         seen.add(cookie)
 
 
-def read_ldap(cfg):
+GROUP = 'urn:ietf:params:scim:schemas:core:2.0:Group'
+
+
+class GroupError(ValueError):
+    """Only constant diagnostic messages safe for operator output."""
+
+
+def group_snapshot(conn, cfg):
+    """Only direct members of explicitly pinned groups, from the same personnel scope."""
+    people = {}
+    snapshot(conn, cfg, people)
+    if not people or not cfg['groups']:
+        raise GroupError('empty scope')
+    ad = cfg['kind'] == 'ad'
+    attr = 'objectGUID' if ad else 'entryUUID'
+    result = {}
+    for spec in cfg['groups']:
+        dn = checked(spec['dn'])
+        conn.search(dn, '(objectClass=group)' if ad else '(objectClass=groupOfNames)',
+                    search_scope='BASE', attributes=[attr, 'cn', 'member'], time_limit=30)
+        if conn.result['result'] or len(conn.response) != 1 or conn.response[0]['type'] != 'searchResEntry':
+            raise GroupError('unavailable group')
+        raw = {k.lower(): v for k, v in conn.response[0]['raw_attributes'].items()}
+        if any(k.startswith('member;') for k in raw) or len(raw[attr.lower()]) != 1 or len(raw['cn']) != 1:
+            raise GroupError('incomplete group')
+        key = raw[attr.lower()][0]
+        gid = uuid.UUID(bytes_le=key) if ad else uuid.UUID(key.decode('ascii'))
+        external = cfg['source'] + ':group:' + str(gid)
+        if not gid.int or gid != uuid.UUID(spec['uuid']) or external in result:
+            raise GroupError('group identity mismatch')
+        refs = raw['member']
+        if not refs or len(refs) > 1000 or len(set(refs)) != len(refs):
+            raise GroupError('empty, duplicate or oversized group')
+        if any(ref.decode() not in people for ref in refs):
+            raise GroupError('group contains unresolved DN')
+        members = [people[ref.decode()] for ref in refs]
+        result[external] = {'name': checked(raw['cn'][0].decode()), 'members': members}
+    return result
+
+
+def sync_groups(groups, users, send, apply=False, limit=20, allow_clear=False):
+    def lookup(api, key, detailed=False):
+        params = {'filter': f'externalId eq "{key}"'}
+        if detailed:
+            params['includeVersions'] = 'true'
+        data = api('GET', '?' + parse.urlencode(params))
+        rows = data['Resources']
+        if len(rows) != data['totalResults'] or len(rows) > 1 or (rows and rows[0]['externalId'] != key):
+            raise GroupError('invalid SCIM response')
+        return rows[0] if rows else None
+
+    changes, writes, cached = [], [], {}
+    cost = 0
+    for key, group in groups.items():
+        old = lookup(send, key, True)
+        previous = {}
+        if old:
+            if old['displayName'] != group['name']:
+                raise GroupError('group rename requires review')
+            for entry in old['members']:
+                if not entry['externalId'].startswith(key.split(':')[0] + ':'):
+                    raise GroupError('mixed source membership')
+                previous[entry['value']] = entry['current']
+        desired = {}
+        for person in group['members']:
+            external = person['externalId']
+            if external not in cached:
+                cached[external] = lookup(users, external)
+            local = cached[external]
+            if not local or local['active'] != person['active'] or local['userName'] != person['userName']:
+                raise GroupError('sync personnel first')
+            if not local['active']:
+                continue
+            if local[EXT]['department'] != person.get(EXT, {}).get('department', ''):
+                raise GroupError('unresolved department')
+            uid = str(uuid.UUID(local['id']))
+            if uid in desired or previous.get(uid) is False:
+                raise GroupError('duplicate or stale membership requires review')
+            desired[uid] = {'value': uid, 'version': local['meta']['version']}
+        added = sorted(desired.keys() - previous.keys())
+        removed = sorted(previous.keys() - desired.keys())
+        if old and not added and not removed:
+            continue
+        if previous and not desired and apply and not allow_clear:
+            raise GroupError('clearing a group requires explicit approval')
+        cost += max(1, len(added) + len(removed))
+        changes.append({'externalId': key, 'action': 'replace' if old else 'create',
+                        'added': added, 'removed': removed})
+        members = [desired[k] for k in sorted(desired)]
+        if old:
+            writes.append(('PATCH', '/' + str(uuid.UUID(old['id'])), {'schemas': [PATCH],
+                'Operations': [{'op': 'replace', 'path': 'members', 'value': members}]}, old['meta']['version']))
+        else:
+            writes.append(('POST', '', {'schemas': [GROUP], 'externalId': key,
+                                        'displayName': group['name'], 'members': members}))
+    if apply:
+        if cost > limit:
+            raise OverflowError('member change limit exceeded')
+        for args in writes:
+            send(*args)
+    return {'changes': changes, 'cost': cost, 'writes': len(writes) if apply else 0}
+
+
+def read_ldap(cfg, groups=False):
     import ldap3
     host = cfg['host']
     if not re.fullmatch(r'[A-Za-z0-9.-]+', host):
@@ -91,10 +201,10 @@ def read_ldap(cfg):
     if not password:
         raise ValueError('missing password')
     with ldap3.Connection(server, user=checked(cfg['bind_dn']), password=password, read_only=True,
-                          auto_referrals=False, raise_exceptions=True, receive_timeout=35) as conn:
+                          auto_referrals=False, auto_range=False, raise_exceptions=True, receive_timeout=35) as conn:
         if not conn.bound:
             raise ValueError('bind failed')
-        return snapshot(conn, cfg)
+        return group_snapshot(conn, cfg) if groups else snapshot(conn, cfg)
 
 
 class NoRedirect(request.HTTPRedirectHandler):
@@ -102,21 +212,23 @@ class NoRedirect(request.HTTPRedirectHandler):
         return None
 
 
-def scim(origin, token, ca=None):
+def scim(origin, token, ca=None, resource='Users'):
     url = parse.urlsplit(origin)
     if (url.scheme != 'https' or not url.hostname or url.username is not None or
             url.path not in ('', '/') or url.query or url.fragment or not token):
         raise ValueError('expected IAM HTTPS origin and token')
     opener = request.build_opener(NoRedirect(), request.HTTPSHandler(context=ssl.create_default_context(cafile=ca)))
-    return transport(opener, origin.rstrip('/'), token)
+    return transport(opener, origin.rstrip('/'), token, resource)
 
 
-def transport(opener, origin, token):
+def transport(opener, origin, token, resource='Users'):
+    if resource not in ('Users', 'Groups'):
+        raise ValueError('invalid resource')
     def send(method, path='', data=None, version=None):
         headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/scim+json'}
         if version:
             headers['If-Match'] = version
-        req = request.Request(origin + '/api/v1/admin/scim/v2/Users' + path,
+        req = request.Request(origin + '/api/v1/admin/scim/v2/' + resource + path,
                               None if data is None else json.dumps(data).encode(), headers, method=method)
         with opener.open(req, timeout=30) as response:
             if response.headers.get('X-Keycloak-Sync') == 'FAILED':
@@ -184,14 +296,22 @@ if __name__ == '__main__':
     parser.add_argument('config')
     parser.add_argument('--apply', action='store_true')
     parser.add_argument('--limit', type=int, default=20)
+    parser.add_argument('--groups', action='store_true', help='sync only pinned groups after personnel reconciliation')
+    parser.add_argument('--allow-clear', action='store_true', help='allow removal of all members when all are inactive')
     args = parser.parse_args()
     try:
         with open(args.config, encoding='utf-8') as f:
             config = json.load(f)
         client = scim(config['iam'], os.environ['IAM_ADMIN_TOKEN'], config.get('iam_ca'))
-        result = reconcile(read_ldap(config), client, args.apply, args.limit)
+        if args.groups:
+            api = scim(config['iam'], os.environ['IAM_ADMIN_TOKEN'], config.get('iam_ca'), 'Groups')
+            result = sync_groups(read_ldap(config, True), client, api, args.apply, args.limit, args.allow_clear)
+        else:
+            result = reconcile(read_ldap(config), client, args.apply, args.limit)
         print(json.dumps(result))
-        sys.exit(2 if result['counts'].get('conflict') else 0)
+        sys.exit(2 if result.get('counts', {}).get('conflict') else 0)
+    except GroupError as exc:
+        sys.exit(f'Group preflight stopped: {exc}')
     except OverflowError:
         sys.exit('Write limit exceeded. No changes applied. Review the preview.')
     except error.HTTPError as exc:
