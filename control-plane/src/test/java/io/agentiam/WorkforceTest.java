@@ -52,7 +52,7 @@ class WorkforceTest {
                 var api=new Api(db,settings,null,new TransactionTemplate(new DataSourceTransactionManager(source)),kc,null);
                 var admin=Jwt.withTokenValue("test").header("alg","RS256").subject("operator").build();
                 var directory=new Directory(api);
-                var person=Map.<String,Object>of("schemas",List.of(Directory.CORE),"externalId","hr-001","userName","Alice","active",true);
+                var person=Map.<String,Object>of("schemas",List.of(Directory.CORE),"externalId","east:"+UUID.randomUUID(),"userName","Alice","active",true);
                 var created=directory.create(person,admin);
                 UUID owner=(UUID)((Map<?,?>)created.getBody()).get("id");
 
@@ -71,6 +71,11 @@ class WorkforceTest {
                 directory.link(owner,agent,app,new Directory.Link("alice",0L,1L),admin);
                 db.update("INSERT INTO gateway_access(app_id,scope) VALUES (?,'proxy:api:orders')",app);
                 db.update("INSERT INTO protection_scope VALUES (?,?,?,'proxy:api:orders','on_behalf_of','test','op','reviewer','REF',now()+interval '1 hour')",scope,agent,app);
+                db.update("INSERT INTO directory_source(source) VALUES ('east'),('west')");
+                var sources=new DirectorySources(api);
+                assertTrue(sources.relations("west",owner,0).isEmpty());
+                java.util.function.Supplier<Object> finding=()->sources.relations("east",owner,0).getFirst().get("finding");
+                assertEquals("UNLINKED",finding.get());
                 var execution=new Execution(api);
                 var invalid=new Execution.Scope(agent,app,"proxy:api:orders","autonomous","a".repeat(64),"crm");
                 assertEquals(400,assertThrows(ResponseStatusException.class,()->execution.register(invalid,admin)).getStatusCode().value());
@@ -95,11 +100,13 @@ class WorkforceTest {
                 staff.configure("crm",new Workforce.Application("CRM","https://crm.example.org",dept,true,0L),admin);
                 staff.policy("crm",new Workforce.Policy(1,"",0,7),admin);
                 db.update("UPDATE protection_scope SET workforce_client_id='crm' WHERE id=?",scope);
+                assertEquals("ENTITLEMENT",finding.get());
                 var linked=new Execution.Mandate(owner,"order-3","REF",10);
                 assertThrows(ResponseStatusException.class,()->execution.delegate(scope,linked,admin));
                 var reviewer=Jwt.withTokenValue("test").header("alg","RS256").subject("reviewer").build();
                 var identity=db.queryForObject("SELECT binding_id FROM workforce_identity WHERE owner_id=?",UUID.class,owner);
                 staff.review("crm",owner,new Workforce.Review(2,identity,1,0L,true),reviewer);
+                assertEquals("ONLINE_CHECK",finding.get());
                 var grant=(UUID)((Map<?,?>)execution.delegate(scope,linked,admin)).get("id");
                 staff.decide(grant,approve,strong);
                 String eligible="SELECT count(*) FROM eligible_delegation WHERE id=?";
@@ -113,6 +120,7 @@ class WorkforceTest {
                     "Operations",List.of(Map.of("op","replace","path",Directory.ENTERPRISE+":department","value","Engineering")));
                 String version=created.getHeaders().getETag();
                 var moved=directory.patch(owner,version,transfer,admin);
+                assertEquals("DISABLED",finding.get());
                 assertThrows(ResponseStatusException.class,()->directory.patch(owner,version,transfer,admin));
                 assertEquals(moved.getHeaders().getETag(),directory.patch(owner,moved.getHeaders().getETag(),transfer,admin).getHeaders().getETag());
                 assertTrue(db.queryForObject("SELECT active FROM directory_user WHERE id=?",Boolean.class,owner));
