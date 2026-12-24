@@ -44,3 +44,32 @@ export async function assignFromConsole(chromium,dir,app,agent,scopes){
     server.httpServer.close()
   }
 }
+
+export async function approveFromPortal(chromium,dir,execution){
+  const server=await preview({root:'console-web',configFile:false,preview:{
+    host:'localhost',port:5173,strictPort:true,proxy:{'/api':'http://127.0.0.1:8081'}
+  }})
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+  try{
+    const page=await browser.newPage()
+    page.setDefaultTimeout(20000)
+    page.on('dialog',dialog=>dialog.accept())
+    await page.goto('http://localhost:5173/me')
+    await page.fill('#username','alice')
+    await page.fill('#password',readFileSync(dir+'/alice-password','utf8'))
+    await page.click('#kc-login')
+    const card=page.locator('.task').filter({hasText:execution})
+    await card.getByText('Approve delegation',{exact:true}).click()
+    await card.getByText('Approved',{exact:true}).waitFor()
+    await page.reload()
+    await card.getByText('Approved',{exact:true}).waitFor()
+    assert.equal(await page.locator('a[href="https://hr.example.org/login"]').count(),1)
+    const {enterpriseSSO}=await import('./lab-login.mjs')
+    const appToken=await enterpriseSSO(page)
+    console.log('Employee portal consent and second-client OIDC SSO passed')
+    return appToken
+  }finally{
+    await browser.close()
+    server.httpServer.close()
+  }
+}

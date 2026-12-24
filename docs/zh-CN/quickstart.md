@@ -180,3 +180,5 @@ docker compose down
 ```
 
 `docker compose down` 保留卷。不要在已有数据环境使用 `down -v`。见 `tests/acceptance-checklist.md` 与 `docs/IMPLEMENTATION_STATUS.md`；真实 Keycloak 验证、完整 Maven/Vue 构建、安全加固均是下一阶段阻断条件。该包不应在真实生产环境运行。
+
+员工登录入口为 http://localhost:5173/me，配置与升级请参考[员工身份与应用单点登录](workforce.md)。

@@ -29,6 +29,15 @@ realm=pathlib.Path(os.environ["LAB_DIR"])/"deploy/generated/management-realm.jso
 data=json.loads(realm.read_text())
 data["users"].append(dict(data["users"][0],username="reviewer",email="reviewer@example.invalid"))
 realm.write_text(json.dumps(data))
+workforce=realm.with_name("workforce-realm.json")
+employees=json.loads(workforce.read_text())
+employees["users"]=[dict(data["users"][0],username=user,email=user+"@example.invalid",realmRoles=[]) for user in ["alice","bob"]]
+import copy
+business=copy.deepcopy(employees["clients"][0])
+business.update(clientId="hr-app",redirectUris=["http://localhost:5173/business/callback"])
+business["protocolMappers"][0]["config"]["included.custom.audience"]="agentiam-app-access"
+employees["clients"].append(business)
+workforce.write_text(json.dumps(employees))
 for port in (8080,8081,18443):
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
@@ -41,6 +50,7 @@ redis=$(docker run --rm -d --name "$tag-redis" -p 127.0.0.1::6379 redis:7-alpine
 containers+=("$redis")
 kc=$(docker run --rm -d --name "$tag-kc" -p 127.0.0.1:8080:8080 \
   -v "$LAB_DIR/deploy/generated/agents-realm.json:/opt/keycloak/data/import/agents-realm.json:ro" \
+  -v "$LAB_DIR/deploy/generated/workforce-realm.json:/opt/keycloak/data/import/workforce-realm.json:ro" \
   -v "$LAB_DIR/deploy/generated/management-realm.json:/opt/keycloak/data/import/management-realm.json:ro" \
   quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406 \
   start-dev --import-realm --hostname=http://localhost:8080 --hostname-backchannel-dynamic=true)
@@ -61,6 +71,7 @@ for i in {1..30}; do docker exec "$pg" pg_isready -U postgres >/dev/null && brea
 iam_pid=$!
 for path in localhost:8080/realms/agents/.well-known/openid-configuration localhost:8081/health; do
   for i in {1..240}; do
+    if ! kill -0 "$iam_pid" 2>/dev/null; then echo "IAM exited during startup"; exit 1; fi
     if curl --noproxy '*' -fs --max-time 3 "http://$path" >/dev/null; then break; fi
     if [[ $i == 240 ]]; then echo "Not ready: $path"; exit 1; fi
     sleep 1

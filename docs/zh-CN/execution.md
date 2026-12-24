@@ -1,6 +1,6 @@
 # 任务执行与防护范围管理
 
-Octop 与 AI-Tagent 是同一平台。所有受管工作流请求必须显式提交 execution_mode、execution_id 和 tool_id。SDK 接入示例见 [Keycloak 代理](keycloak-proxy.md)。部署需 Flyway V7。管理接口以下均以 /api/v1/admin/execution 为前缀，只允许管理域 agentiam-console 客户端的 platform-admin 操作。
+Octop 与 AI-Tagent 是同一平台。所有受管工作流请求必须显式提交 execution_mode、execution_id 和 tool_id。SDK 接入示例见 [Keycloak 代理](keycloak-proxy.md)。部署需 Flyway V9。管理接口以下均以 /api/v1/admin/execution 为前缀，只允许管理域 agentiam-console 客户端的 platform-admin 操作。
 
 ## 登记与独立复核
 
@@ -24,8 +24,8 @@ autonomous 只使用 Agent 工作负载授权。on_behalf_of 额外要求已关�
 {"owner_id":"33333333-3333-3333-3333-333333333333","execution_id":"order-task-007","mandate":"REQUEST-728","minutes":10}
 ```
 
-管理员核验外部授权单的责任没有自动转移给 IAM。当前无用户登录同意页，不自动验证外部工单。需要用户本人重新认证的场景应保持关闭，直至接入可信用户授权流程。执行号和证据引用只使用英文字母、数字、点、下划线、冒号或短横线，长度 1 到 128，避免填写敏感数据。
+管理员核验外部授权单的责任没有自动转移给 IAM。管理员创建申请后，员工必须在[员工门户](workforce.md)亲自批准。外部工单真实性仍须单独核实。执行号和证据引用只使用英文字母、数字、点、下划线、冒号或短横线，长度 1 到 128，避免填写敏感数据。
 
 ## 生产边界
 
-登记、复核、委托、撤销分别记录 SCOPE_REGISTERED、SCOPE_ATTESTED、TASK_DELEGATED、TASK_REVOKED。保护范围要求 DPoP，每次校验都要检查权限组、应用、有效期及已登记的指纹。API 和代表用户模式必须登记。未经登记的其他自主工具不计入已复核范围。旧的网关和客户端无法满足新协议，升级前先暂停工作流并完成历史任务对账。
+登记、复核、委托、撤销分别记录 SCOPE_REGISTERED、SCOPE_ATTESTED、TASK_REQUESTED、TASK_CONSENTED、TASK_WITHDRAWN、TASK_REVOKED。保护范围要求 DPoP，每次校验都要检查权限组、应用、有效期及已登记的指纹。API 和代表用户模式必须登记。未经登记的其他自主工具不计入已复核范围。旧的网关和客户端无法满足新协议，升级前先暂停工作流并完成历史任务对账。

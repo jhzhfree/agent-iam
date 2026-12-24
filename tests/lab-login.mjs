@@ -5,8 +5,9 @@ import {parseEnv} from 'node:util'
 import assert from 'node:assert/strict'
 
 export async function login(chromium, directory, username='operator') {
-  const issuer='http://localhost:8080/realms/management/protocol/openid-connect'
-  const client_id='agentiam-console', redirect_uri='http://localhost:5173/callback'
+  const staff=['alice','bob'].includes(username)
+  const issuer='http://localhost:8080/realms/'+(staff?'workforce':'management')+'/protocol/openid-connect'
+  const client_id=staff?'agentiam-portal':'agentiam-console', redirect_uri='http://localhost:5173/'+(staff?'me/callback':'callback')
   const code_verifier=randomBytes(48).toString('base64url')
   const state=randomBytes(24).toString('base64url')
   const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',scope:'openid',
@@ -45,4 +46,26 @@ export async function login(chromium, directory, username='operator') {
     assert.equal(response.status,200)
     return (await response.json()).access_token
   } finally {await browser.close()}
+}
+
+// A distinct relying party must use its own token, even with the same browser SSO session.
+export async function enterpriseSSO(page){
+  const issuer='http://localhost:8080/realms/workforce/protocol/openid-connect'
+  const client_id='hr-app',redirect_uri='http://localhost:5173/business/callback'
+  const code_verifier=randomBytes(48).toString('base64url')
+  const state=randomBytes(24).toString('base64url')
+  const params=new URLSearchParams({client_id,redirect_uri,state,response_type:'code',scope:'openid',
+    prompt:'none',code_challenge_method:'S256',code_challenge:createHash('sha256').update(code_verifier).digest('base64url')})
+  // Use this browser's cookies, but handle the business callback outside the admin SPA.
+  const response=await page.context().request.get(issuer+'/auth?'+params,{maxRedirects:0})
+  assert.equal(response.status(),302)
+  const location=new URL(response.headers().location)
+  assert.equal(location.origin+location.pathname,redirect_uri)
+  const callback=location.searchParams
+  assert.equal(callback.get('state'),state)
+  assert.ok(callback.get('code'))
+  const res=await fetch(issuer+'/token',{method:'POST',redirect:'error',
+    body:new URLSearchParams({client_id,redirect_uri,code_verifier,code:callback.get('code'),grant_type:'authorization_code'})})
+  assert.equal(res.status,200)
+  return (await res.json()).access_token
 }

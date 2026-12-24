@@ -37,6 +37,7 @@ services:
     ports: ['127.0.0.1:8080:8080']
     volumes:
       - ./deploy/generated/agents-realm.json:/opt/keycloak/data/import/agents-realm.json:ro
+      - ./deploy/generated/workforce-realm.json:/opt/keycloak/data/import/workforce-realm.json:ro
       - ./deploy/generated/management-realm.json:/opt/keycloak/data/import/management-realm.json:ro
     depends_on:
       postgres: {condition: service_healthy}

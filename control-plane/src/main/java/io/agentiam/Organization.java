@@ -70,16 +70,23 @@ public class Organization {
     Object preview(@PathVariable UUID id){
         long rev=revision(false);
         var move=pending(id,rev);
-        var impact=api.db.queryForList("""
+        String changes="""
             WITH changed AS (
               SELECT ancestor,-1 AS delta FROM organization_path WHERE descendant=? AND depth>0
               UNION ALL SELECT ancestor,1 FROM organization_path WHERE descendant=?
             )
+            """;
+        var impact=api.db.queryForList(changes+"""
             SELECT g.app_id,g.id AS group_id,g.directory_group_id,sum(c.delta) AS direction
             FROM changed c JOIN application_group g ON g.directory_group_id=c.ancestor
             GROUP BY g.app_id,g.id HAVING sum(c.delta)<>0
             """,move.get("child"),move.get("parent"));
-        return Map.of("move",move,"affected_groups",impact);
+        var apps=api.db.queryForList(changes+"""
+            SELECT a.client_id,a.name,sum(c.delta) AS direction FROM changed c
+            JOIN workforce_app a ON a.directory_group_id=c.ancestor AND a.enabled
+            GROUP BY a.client_id HAVING sum(c.delta)<>0 ORDER BY a.client_id
+            """,move.get("child"),move.get("parent"));
+        return Map.of("move",move,"affected_groups",impact,"affected_apps",apps);
     }
 
     private Map<String,Object> pending(UUID id,long rev){

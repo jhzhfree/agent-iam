@@ -29,7 +29,7 @@ class DirectoryTest {
             try{
                 db.execute("SET search_path TO "+schema);
                 var migrations=new ResourceDatabasePopulator();
-                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution"))
+                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps"))
                     migrations.addScript(new ClassPathResource("db/migration/"+name+".sql"));
                 migrations.execute(source);
                 var settings=new Settings();

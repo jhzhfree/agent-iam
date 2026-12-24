@@ -21,5 +21,7 @@ agentiam:
   keycloak-internal: ${KC_INTERNAL:http://localhost:8080}
   issuer: ${AGENT_ISSUER:http://localhost:8080/realms/agents}
   admin-issuer: ${ADMIN_ISSUER:http://localhost:8080/realms/management}
+  workforce-issuer: ${WORKFORCE_ISSUER:http://localhost:8080/realms/workforce}
+  consent-acr: ${CONSENT_ACR:}
   provision-secret: ${PROVISION_SECRET}
   dev-http: ${DEV_HTTP:false}

@@ -64,6 +64,7 @@ public class Execution {
     @PostMapping("/scopes/{id}/delegations")
     Object delegate(@PathVariable UUID id,@RequestBody Mandate d,@AuthenticationPrincipal Jwt admin){
         if(d.minutes()<1||d.minutes()>60||d.owner_id()==null)throw Api.bad();
+        api.one("SELECT id FROM directory_user WHERE id=? AND active FOR SHARE",d.owner_id());
         var row=api.one("""
             INSERT INTO task_delegation(id,protection_id,owner_id,binding_epoch,assignment_revision,
               group_revision,execution_id,mandate,valid_until)
@@ -71,12 +72,13 @@ public class Execution {
               least(s.valid_until,now()+? * interval '1 minute')
             FROM protection_scope s JOIN binding b USING(agent_id,app_id)
             JOIN directory_user u ON u.id=b.owner_id
+            JOIN workforce_identity w ON w.owner_id=u.id
             LEFT JOIN application_group g ON g.app_id=b.app_id AND g.id=b.group_id
             WHERE s.id=? AND s.execution_mode='on_behalf_of' AND s.valid_until>now()
               AND u.active AND b.enabled AND b.owner_id=?
             ON CONFLICT DO NOTHING RETURNING id,valid_until
             """,UUID.randomUUID(),reference(d.execution_id()),reference(d.mandate()),d.minutes(),id,d.owner_id());
-        api.audit("TASK_DELEGATED",admin.getSubject(),row.get("id")+":"+id+":"+d.owner_id()+":"+d.mandate());
+        api.audit("TASK_REQUESTED",admin.getSubject(),row.get("id")+":"+id+":"+d.owner_id()+":"+d.mandate());
         return row;
     }
 
@@ -106,7 +108,7 @@ public class Execution {
             if(USER.equals(mode)){
                 var grant=api.one("""
                     SELECT id,owner_id FROM task_delegation WHERE protection_id=? AND execution_id=?
-                      AND NOT revoked AND valid_until>now() AND owner_id=? AND binding_epoch=?
+                      AND consented_at IS NOT NULL AND NOT revoked AND valid_until>now() AND owner_id=? AND binding_epoch=?
                       AND assignment_revision=? AND group_revision IS NOT DISTINCT FROM ?
                     """,s.get("id"),execution,binding.get("owner_id"),binding.get("binding_epoch"),
                     binding.get("assignment_revision"),binding.get("group_revision"));

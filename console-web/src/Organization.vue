@@ -2,7 +2,7 @@
 import {ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 type Unit={id:string;parent_id:string|null;external_id:string;display_name:string}
-type Preview={move:{id:string;child:string;parent:string|null;proposer:string;expires_at:string};affected_groups:{app_id:string;group_id:string;direction:number}[]}
+type Preview={move:{id:string;child:string;parent:string|null;proposer:string;expires_at:string};affected_apps:{client_id:string;name:string;direction:number}[];affected_groups:{app_id:string;group_id:string;direction:number}[]}
 const props=defineProps<{api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
 const {t}=useI18n()
 const base='directory/organization'
@@ -67,7 +67,8 @@ async function run(action:'load'|'submit'|'lookup'|'approve'|'reject'){
    <div v-if="preview">
     <p>{{label(preview.move.child)}} → {{label(preview.move.parent)}}</p>
     <p>{{t('orgBy')}} {{preview.move.proposer}} · {{preview.move.expires_at}}</p>
-    <p v-if="!preview.affected_groups.length">{{t('empty')}}</p>
+    <p v-if="!preview.affected_groups.length&&!preview.affected_apps.length">{{t('empty')}}</p>
+    <p v-for="a in preview.affected_apps" :key="a.client_id">{{a.direction>0?'+':'−'}} {{t('staffApps')}} · {{a.name}} / {{a.client_id}}</p>
     <p v-for="g in preview.affected_groups" :key="g.app_id+g.group_id">{{g.direction>0?'+':'−'}} {{g.app_id}} / {{g.group_id}}</p>
     <button :disabled="busy" @click="run('approve')">{{t('org_approve')}}</button>
     <button :disabled="busy" @click="run('reject')">{{t('org_reject')}}</button>

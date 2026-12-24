@@ -6,6 +6,20 @@ type Binding={agent_id:string;app_id:string;local_subject:string;enabled:boolean
 const props=defineProps<{app:string;api:(path:string,method?:string,body?:unknown)=>Promise<any>}>()
 const {t}=useI18n()
 const key=ref(''),person=ref<Person>(),rows=ref<Binding[]>([]),busy=ref(false),notice=ref('')
+const login=ref(''),subject=ref('')
+async function bindLogin(){
+  const u=person.value
+  if(!u||busy.value||!confirm(t(login.value?'unlinkIdentity':'confirmIdentity')+' '+u.externalId+' · '+(login.value||subject.value)))return
+  busy.value=true
+  const path='directory/'+u.id+'/identity'
+  try{
+    if(login.value)await props.api(path+'?subject='+encodeURIComponent(login.value),'DELETE')
+    else await props.api(path,'POST',{subject:subject.value,revision:Number(u.meta.version.match(/[0-9]+/)?.[0])})
+    busy.value=false
+    await search()
+  }catch{notice.value=t('linkError')}
+  finally{busy.value=false}
+}
 async function search(){
   if(busy.value)return
   busy.value=true
@@ -17,6 +31,8 @@ async function search(){
     const found:Person=data.Resources[0]
     if(!found||found.externalId!==key.value){notice.value=t('empty');return}
     rows.value=bindings.filter((b:Binding)=>b.app_id===props.app&&(b.owner_id===found.id||(!b.owner_id&&b.enabled)))
+    login.value=(await props.api('directory/'+found.id+'/identity'))[0]?.subject||''
+    subject.value=''
     person.value=found
   }catch{notice.value=t('error')}
   finally{busy.value=false}
@@ -46,6 +62,10 @@ async function link(b:Binding){
   <p role="status">{{notice}}</p>
   <template v-if="person">
    <p>{{person.userName}} · {{person.externalId}} · {{t('enabled')}} {{t(String(person.active))}}</p>
+   <form @submit.prevent="bindLogin">
+    <label>{{t('employeeSubject')}}<input v-if="!login" v-model.trim="subject" required maxlength="255"><span v-else>{{login}}</span></label>
+    <button :disabled="busy||(!login&&!person.active)">{{t(login?'unlinkIdentity':'bindIdentity')}}</button>
+   </form>
    <div class="table"><table><thead><tr><th>{{t('agent_id')}}</th><th>{{t('local_subject')}}</th><th>{{t('scopes')}}</th><th>{{t('owner_id')}}</th></tr></thead>
    <tbody><tr v-for="b in rows" :key="b.agent_id">
     <td>{{b.agent_id}}</td><td>{{b.local_subject}}</td><td>{{b.scopes}}</td>

@@ -451,13 +451,53 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   assert.equal((await attest(admin)).status,401)
   assert.equal((await attest(reviewer)).status,200)
   await assert.rejects(run(),/Proxy HTTP 403/)
+  const alice=await login(chromium,dir,'alice')
+  const bob=await login(chromium,dir,'bob')
+  const self=(token,id,approve)=>fetch(base+'/api/v1/me'+(id?'/delegations/'+id:''),{
+    method:id?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:id?JSON.stringify({approve}):undefined})
+  const linkLogin=(user,token)=>manage('directory/'+user.id+'/identity','POST',{
+    subject:JSON.parse(Buffer.from(token.split('.')[1],'base64url')).sub,revision:1})
+  assert.equal((await self(admin)).status,401)
+  assert.equal((await self(alice)).status,401)
+  assert.equal((await fetch(base+'/api/v1/admin/agents',{headers:{Authorization:'Bearer '+alice}})).status,401)
+  await linkLogin(owner,alice)
+  const colleague=await manage(users,'POST',{schemas:['urn:ietf:params:scim:schemas:core:2.0:User'],
+    userName:'other',externalId:'hr-other',active:true})
+  await assert.rejects(linkLogin(colleague,alice),/returned 409/)
+  await linkLogin(colleague,bob)
+  const hrApp='workforce/apps/hr-app'
+  const config={name:'HR',login_url:'https://hr.example.org/login',directory_group_id:dept.id,enabled:true,revision:0}
+  await assert.rejects(manage(hrApp,'PUT',{...config,login_url:'http://invalid.example.org'}),/returned 400/)
+  await manage(hrApp,'PUT',config)
+  await assert.rejects(manage(hrApp,'PUT',config),/returned 409/)
+  assert.equal((await (await self(alice)).json()).applications.length,1)
+  assert.equal((await (await self(bob)).json()).applications.length,0)
+  const appAccess=(token,client='hr-app')=>fetch(base+'/api/v1/workforce/access/'+client,{headers:{Authorization:'Bearer '+token}})
+  assert.equal((await appAccess(alice)).status,401)
+  let appToken
   const delegation=await manage('execution/scopes/'+registration.id+'/delegations','POST',{
     owner_id:owner.id,execution_id:task.execution_id,minutes:10,mandate:'lab-request'})
+  await assert.rejects(run(),/Proxy HTTP 403/)
+  assert.equal((await (await self(alice)).json()).delegations[0].id,delegation.id)
+  assert.equal((await (await self(bob)).json()).delegations.length,0)
+  assert.equal((await self(bob,delegation.id,true)).status,404)
+  if(process.env.LAB_GROUP_UI){
+    const {approveFromPortal}=await import('./group-console.mjs')
+    appToken=await approveFromPortal(chromium,dir,task.execution_id)
+    assert.equal((await self(appToken)).status,401)
+    assert.equal((await appAccess(appToken,'another-app')).status,401)
+    assert.equal((await (await appAccess(appToken)).json()).active,true)
+  }else assert.equal((await self(alice,delegation.id,true)).status,200)
+  assert.equal((await self(alice,delegation.id,true)).status,404)
   await assert.rejects(run({execution_id:randomUUID()}),/Proxy HTTP 403/)
   assert.equal((await run({arguments:{state:'other'}})).decision,'BLOCK')
   if(octop)assert.equal((await step('run')).untrusted_output,'ready')
   else assert.equal((await run()).output,'ready')
-  await manage('execution/delegations/'+delegation.id,'DELETE')
+  assert.equal((await self(bob,delegation.id,false)).status,404)
+  assert.equal((await self(alice,delegation.id,false)).status,200)
+  assert.equal((await self(alice,delegation.id,true)).status,404)
+  console.log('Workforce and admin token isolation, owner-only approval and withdrawal passed')
   await assert.rejects(run(),/Proxy HTTP 403/)
   assert.equal(orderCalls,1)
   console.log('Task delegation, independent evidence, API boundary, direct denial and revocation passed')
@@ -489,6 +529,10 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   await review(attach.id,reviewer,200)
   assert.equal((await report()).source_group_id,dept.id)
   assert.equal((await report()).membership,'MATCH')
+  if(appToken){
+    await manage(hrApp,'PUT',{...config,revision:1,directory_group_id:root.id})
+    assert.equal((await (await appAccess(appToken)).json()).active,true)
+  }
   const rev=(await manage(groups,'GET'))[0].revision
   await sync([])
   assert.equal((await manage(groups,'GET'))[0].revision,rev+1)
@@ -496,11 +540,16 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   await sync(members)
   const remove=await propose(division.id,null)
   assert.equal((await manage(org+'/moves/'+remove.id,'GET')).affected_groups[0].direction,-1)
+  if(appToken)assert.deepEqual((await manage(org+'/moves/'+remove.id,'GET')).affected_apps,
+    [{client_id:'hr-app',name:'HR',direction:-1}])
   await review(remove.id,reviewer,200)
+  if(appToken)assert.equal((await (await appAccess(appToken)).json()).active,false)
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await review((await propose(division.id,root.id)).id,reviewer,200)
   console.log('Three-level membership, two-person review, stale proposals, cycle prevention and removal passed')
   const off=await setActive(false,owner.meta.version)
+  assert.equal((await self(alice)).status,401)
+  if(appToken)assert.equal((await appAccess(appToken)).status,401)
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await assert.rejects(check,/Proxy HTTP 403/)
   await assert.rejects(new AgentClient(identity,keys,true).token(),/Token request failed 40[01]/)

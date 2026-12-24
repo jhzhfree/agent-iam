@@ -143,6 +143,7 @@ public class Directory {
             if(!active.equals(row.get("active"))){
                 row=api.one("UPDATE directory_user SET active=?,revision=revision+1 WHERE id=? RETURNING *",active,id);
                 if(!active){
+                    api.db.update("UPDATE task_delegation SET revoked=true WHERE owner_id=? AND NOT revoked",id);
                     api.db.update("""
                         UPDATE binding SET enabled=false,binding_epoch=gen_random_uuid(),
                           assignment_revision=assignment_revision+1 WHERE owner_id=?

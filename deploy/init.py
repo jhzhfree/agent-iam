@@ -14,6 +14,15 @@ values['KEYCLOAK_VERSION']='26.8.2'
 base={'enabled':True,'sslRequired':'none','internationalizationEnabled':True,'supportedLocales':['en','zh-CN'],'defaultLocale':'en','registrationAllowed':False,'accessTokenLifespan':300,'bruteForceProtected':True}
 agent={**base,'realm':'agents','attributes':{'allowedProtocolMapperTypesForClientAdministrators':'oidc-audience-mapper'},'clients':[{'clientId':'agentiam-provisioner','defaultClientScopes':['basic','roles'],'optionalClientScopes':['kc-admin-api'],'enabled':True,'protocol':'openid-connect','publicClient':False,'secret':values['PROVISION_SECRET'],'serviceAccountsEnabled':True,'standardFlowEnabled':False,'directAccessGrantsEnabled':False,'implicitFlowEnabled':False,'fullScopeAllowed':True}], 'users':[{'username':'service-account-agentiam-provisioner','enabled':True,'serviceAccountClientId':'agentiam-provisioner','clientRoles':{'realm-management':['manage-clients','view-users','query-users','view-clients']}}]}
 admin={**base,'realm':'management','roles':{'realm':[{'name':'platform-admin'}]},'clients':[{'clientId':'agentiam-console','enabled':True,'protocol':'openid-connect','publicClient':True,'standardFlowEnabled':True,'directAccessGrantsEnabled':False,'implicitFlowEnabled':False,'redirectUris':['http://localhost:5173/*'],'webOrigins':['http://localhost:5173'],'attributes':{'pkce.code.challenge.method':'S256'},'protocolMappers':[{'name':'control-audience','protocol':'openid-connect','protocolMapper':'oidc-audience-mapper','config':{'included.custom.audience':'agentiam-control','access.token.claim':'true','id.token.claim':'false'}}]}], 'users':[{'username':'operator','requiredActions':['UPDATE_PASSWORD'],'email':'operator@example.invalid','firstName':'Lab','lastName':'Operator','enabled':True,'credentials':[{'type':'password','value':values['CONSOLE_PASSWORD'],'temporary':True}],'realmRoles':['platform-admin']}]}
+portal={**admin['clients'][0], 'clientId':'agentiam-portal','fullScopeAllowed':False,
+        'redirectUris':['http://localhost:5173/me','http://localhost:5173/me/*'],
+        'attributes':{'pkce.code.challenge.method':'S256','post.logout.redirect.uris':'http://localhost:5173/me'},
+        'protocolMappers':[{'name':'employee-audience','protocol':'openid-connect',
+            'protocolMapper':'oidc-audience-mapper','config':{'included.custom.audience':'agentiam-self',
+            'access.token.claim':'true','id.token.claim':'false'}}]}
+workforce={**base,'realm':'workforce','clients':[portal],'users':[],'eventsEnabled':True,
+           'adminEventsEnabled':True,'eventsExpiration':604800}
+(out/'workforce-realm.json').write_text(json.dumps(workforce,indent=2))
 (out/'agents-realm.json').write_text(json.dumps(agent,indent=2))
 (out/'management-realm.json').write_text(json.dumps(admin,indent=2))
 # Keycloak container runs non-root; copy to its private image/build context via init entrypoint volume permissions.

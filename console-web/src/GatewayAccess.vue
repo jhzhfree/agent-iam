@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WorkforceApps from './WorkforceApps.vue'
 import Protection from "./Protection.vue"
 import Organization from "./Organization.vue"
 import DirectoryLinks from './DirectoryLinks.vue'
@@ -89,4 +90,5 @@ function edit(row: Policy) {
   <DirectoryLinks v-if="app" :key="'directory-'+app" :app="app" :api="api" />
   <Protection v-if="app" :key="'protection-'+app" :app="app" :api="api" />
   <Organization :api="api" />
+  <WorkforceApps :api="api" />
 </template>
