@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import DirectoryLinks from './DirectoryLinks.vue'
 import ApplicationGroups from './ApplicationGroups.vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -83,4 +84,5 @@ function edit(row: Policy) {
     <p v-else>{{t('empty')}}</p>
   </section>
   <ApplicationGroups v-if="app" :key="app" :app="app" :api="api" />
+  <DirectoryLinks v-if="app" :key="'directory-'+app" :app="app" :api="api" />
 </template>

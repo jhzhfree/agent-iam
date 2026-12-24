@@ -95,5 +95,15 @@
   "groupError": "操作失败，请刷新核对最新版本、组名与权限范围。",
   "members": "启用绑定数",
   "group_id": "权限组 ID",
-  "assignment_revision": "分配版本"
+  "assignment_revision": "分配版本",
+  "directoryLinks": "目录人员关联",
+  "directoryHint": "按外部人员 ID 查询。仅显示前 100 条绑定中本应用可关联的绑定及本人的绑定。离岗会停用此人员在所有应用的关联绑定。共享 Agent 请勿关联个人。",
+  "externalId": "外部人员 ID",
+  "lookupUser": "查询人员",
+  "owner_id": "目录人员 ID",
+  "linked": "已关联",
+  "linkOwner": "关联人员",
+  "reauthorize": "重新授权",
+  "linkConfirm": "确认将此人员与该应用绑定关联或重新授权？",
+  "linkError": "人员或绑定已变化，请重新查询。"
 }

@@ -170,6 +170,9 @@ try{
     catch(e){if(e.code!=='ECONNREFUSED'||server.exitCode!==null)throw e;await wait(100)}
   }
   assert.equal(first?.output,'accepted')
+  const users='scim/v2/Users'
+  const owner=await manage(users,'POST',{schemas:['urn:ietf:params:scim:schemas:core:2.0:User'],
+    userName:'analyst',externalId:'hr-lab',active:true})
   const groups='applications/'+app.id+'/groups'
   let group
   if(process.env.LAB_GROUP_UI){
@@ -180,6 +183,9 @@ try{
     group=await manage(groups,'POST',{name:'Service desk',scopes:allScopes})
     await manage(groups+'/'+group.id+'/members/'+agent.id,'PUT',{group_revision:group.revision,assignment_revision:0})
   }
+  const linkOwner=(assignment_revision,user_revision)=>manage('directory/'+owner.id+'/bindings/'+agent.id+'/'+app.id,
+    'PUT',{local_subject:'analyst',assignment_revision,user_revision})
+  if(!process.env.LAB_GROUP_UI)await linkOwner(1,1)
   const updateGroup=async(enabled,scopes=allScopes)=>{
     group=await manage(groups+'/'+group.id,'PUT',{revision:group.revision,enabled,scopes})
   }
@@ -368,12 +374,39 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   }
   assert.equal(writes,liveEAC?0:1)
   console.log('Approved write and lost receipt recovery passed')
+  const setActive=async(active,version,status=200)=>{
+    const res=await fetch(base+'/api/v1/admin/'+users+'/'+owner.id,{method:'PATCH',
+      headers:{Authorization:'Bearer '+admin,'Content-Type':'application/scim+json','If-Match':version},
+      body:JSON.stringify({schemas:['urn:ietf:params:scim:api:messages:2.0:PatchOp'],Operations:[{op:'replace',path:'active',value:active}]})})
+    assert.equal(res.status,status)
+    if(status===200)assert.equal(res.headers.get('X-Keycloak-Sync'),'OK')
+    return res.json()
+  }
+  const off=await setActive(false,owner.meta.version)
+  await assert.rejects(invoke,/Proxy HTTP 403/)
+  await assert.rejects(check,/Proxy HTTP 403/)
+  await assert.rejects(new AgentClient(identity,keys,true).token(),/Token request failed 40[01]/)
+  await setActive(true,owner.meta.version,412)
+  await setActive(true,off.meta.version)
+  await assert.rejects(invoke,/Proxy HTTP 403/)
+  let binding=(await manage('bindings','GET')).find(b=>b.app_id===app.id&&b.agent_id===agent.id)
+  assert.equal(binding.enabled,false)
+  await linkOwner(binding.assignment_revision,3)
+  await assert.rejects(invoke,/Proxy HTTP 403/)
+  const newCode=await manage('enrollments','POST',{agent_id:agent.id,app_id:app.id})
+  const replacement=generateKeys()
+  const fresh=await enroll(base,newCode.enrollment_code,replacement,'http://localhost:8080/realms/agents',true)
+  const renewed=new AgentClient(fresh,replacement,true)
+  const useNew=()=>invokeProxy(renewed,tls,{tool_id:'chat',execution_id:randomUUID(),text:'test input'})
+  assert.equal((await useNew()).output,'accepted')
+  console.log('SCIM deactivation, stale update rejection and explicit re-enrollment passed')
   const revoked=await manage('agents/'+agent.id+'/revoke-credentials','POST')
   assert.equal(revoked.keycloak_sync,'OK')
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await assert.rejects(new AgentClient(identity,keys,true).token(),/Token request failed 40[01]/)
   await assert.rejects(check,/Proxy HTTP 403/)
-  assert.equal(calls,octop?4:2)
+  await assert.rejects(useNew,/Proxy HTTP 403/)
+  assert.equal(calls,octop?5:3)
   console.log('mTLS, live authorization, revocation and Keycloak client disable passed')
 }finally{
   server.kill()

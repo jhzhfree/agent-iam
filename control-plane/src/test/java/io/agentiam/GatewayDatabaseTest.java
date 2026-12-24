@@ -27,7 +27,8 @@ class GatewayDatabaseTest {
                 db.execute("SET search_path TO "+schema);
                 new ResourceDatabasePopulator(new ClassPathResource("db/migration/V1__initial.sql"),
                     new ClassPathResource("db/migration/V2__gateway_access.sql"),
-                    new ClassPathResource("db/migration/V3__application_groups.sql")).execute(source);
+                    new ClassPathResource("db/migration/V3__application_groups.sql"),
+                    new ClassPathResource("db/migration/V4__directory_users.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";

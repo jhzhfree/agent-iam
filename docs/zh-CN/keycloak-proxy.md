@@ -98,3 +98,5 @@ LAB_OCTOP="$(cd ../Octop && pwd)" EAC_IAM_LAB="$(cd ../agent-iam && pwd)" \
 ### 应用权限组
 
 先构建 control-plane 和 console-web。设置 LAB_GROUP_UI=1 与 LAB_OCTOP 后运行 tests/run-keycloak-proxy.sh，测试会在 localhost:5173 启动临时管理台，使用本地管理域登录并创建和分配权限组。随后验证范围收窄、停用、恢复、旧审批失效和原身份查单。详情见[应用权限组](application-groups.md)。
+
+Flyway V4 增加[人员目录](directory-lifecycle.md)。浏览器测试同时关联人员，随后通过管理接口验证离岗撤权、过期版本拒绝、复职与重新注册。

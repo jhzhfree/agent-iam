@@ -34,11 +34,12 @@ import java.util.*;
  Map<String,Object> grant(UUID a,UUID app,String type){
   var row=one("""
     SELECT b.local_subject,b.scopes,b.binding_epoch,a.mode agent_mode,p.mode app_mode,p.resource,
-           b.group_id,b.assignment_revision,g.enabled group_enabled,g.scopes group_scopes,g.revision group_revision
+           b.owner_id,b.group_id,b.assignment_revision,g.enabled group_enabled,g.scopes group_scopes,g.revision group_revision
     FROM binding b JOIN agent a ON a.id=b.agent_id JOIN application p ON p.id=b.app_id
+    LEFT JOIN directory_user u ON u.id=b.owner_id
     LEFT JOIN application_group g ON g.app_id=b.app_id AND g.id=b.group_id
     WHERE b.agent_id=? AND b.app_id=? AND b.enabled AND (b.valid_until IS NULL OR b.valid_until>now())
-      AND a.enabled AND p.enabled
+      AND a.enabled AND p.enabled AND (b.owner_id IS NULL OR u.active)
     """,a,app);
   if(!allows(row.get("agent_mode"),type)||!allows(row.get("app_mode"),type))throw denied();
   ApplicationGroups.restrict(row);
@@ -50,7 +51,7 @@ import java.util.*;
  @PatchMapping("/api/v1/admin/agents/{id}") Object agentState(@PathVariable UUID id,@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){if(!(m.get("enabled") instanceof Boolean enabled))throw bad();if(db.update("UPDATE agent SET enabled=? WHERE id=?",enabled,id)!=1)throw bad();audit(enabled?"AGENT_ENABLED":"AGENT_DISABLED",admin.getSubject(),id.toString());boolean synced=true;for(var row:db.queryForList("SELECT e.kc_id, p.enabled app_enabled FROM enrollment e JOIN application p ON p.id=e.app_id WHERE e.agent_id=? AND e.status='ACTIVE' AND e.kc_id IS NOT NULL",id)){try{kc.setEnabled((String)row.get("kc_id"),enabled&&Boolean.TRUE.equals(row.get("app_enabled")));}catch(Exception ex){synced=false;}}if(!synced)audit("KEYCLOAK_SYNC_FAILED",admin.getSubject(),id.toString());return Map.of("enabled",enabled,"keycloak_sync",synced?"OK":"FAILED");}
  @GetMapping("/api/v1/admin/applications") Object apps(){return db.queryForList("SELECT id,name,resource,mode,enabled FROM application ORDER BY name LIMIT 100");}
  @PostMapping("/api/v1/admin/applications") Object createApp(@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){UUID id=UUID.randomUUID();String secret=Crypto.random();db.update("INSERT INTO application(id,name,resource,mode,verifier_hash) VALUES(?,?,?,?,?)",id,name(m),resource(m),mode(m),digest(secret));audit("APPLICATION_CREATED",admin.getSubject(),id.toString());return Map.of("id",id,"verifier_secret",secret);}
- @PutMapping("/api/v1/admin/agents/{agent}/bindings/{app}") Object bind(@PathVariable UUID agent,@PathVariable UUID app,@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){String subject=str(m,"local_subject");if(subject.length()>255)throw bad();if(db.update("INSERT INTO binding(agent_id,app_id,local_subject,scopes,binding_epoch) VALUES(?,?,?,?,?) ON CONFLICT(agent_id,app_id) DO UPDATE SET local_subject=excluded.local_subject,scopes=excluded.scopes,enabled=true,binding_epoch=CASE WHEN binding.enabled THEN binding.binding_epoch ELSE excluded.binding_epoch END WHERE binding.local_subject=excluded.local_subject OR NOT binding.enabled",agent,app,subject,scopes(m),UUID.randomUUID())!=1)throw new ResponseStatusException(HttpStatus.CONFLICT,"BINDING_SUBJECT_IMMUTABLE");audit("BINDING_UPDATED",admin.getSubject(),agent+":"+app);return Map.of("status","ACTIVE");}
+ @PutMapping("/api/v1/admin/agents/{agent}/bindings/{app}") Object bind(@PathVariable UUID agent,@PathVariable UUID app,@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){String subject=str(m,"local_subject");if(subject.length()>255)throw bad();if(db.update("INSERT INTO binding(agent_id,app_id,local_subject,scopes,binding_epoch) VALUES(?,?,?,?,?) ON CONFLICT(agent_id,app_id) DO UPDATE SET local_subject=excluded.local_subject,scopes=excluded.scopes,enabled=true,binding_epoch=CASE WHEN binding.enabled THEN binding.binding_epoch ELSE excluded.binding_epoch END WHERE (binding.local_subject=excluded.local_subject OR NOT binding.enabled) AND (binding.owner_id IS NULL OR binding.enabled)",agent,app,subject,scopes(m),UUID.randomUUID())!=1)throw new ResponseStatusException(HttpStatus.CONFLICT,"BINDING_SUBJECT_IMMUTABLE");audit("BINDING_UPDATED",admin.getSubject(),agent+":"+app);return Map.of("status","ACTIVE");}
  @PatchMapping("/api/v1/admin/applications/{id}") Object appState(@PathVariable UUID id,@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){
   if(!(m.get("enabled") instanceof Boolean enabled)||db.update("UPDATE application SET enabled=? WHERE id=?",enabled,id)!=1)throw bad();
   boolean synced=true;for(var row:db.queryForList("SELECT e.kc_id,a.enabled agent_enabled FROM enrollment e JOIN agent a ON a.id=e.agent_id WHERE e.app_id=? AND e.status='ACTIVE' AND e.kc_id IS NOT NULL",id)){try{kc.setEnabled((String)row.get("kc_id"),enabled&&Boolean.TRUE.equals(row.get("agent_enabled")));}catch(Exception ex){synced=false;}}
@@ -61,7 +62,7 @@ import java.util.*;
   boolean synced=true;for(var row:clients){try{kc.disable((String)row.get("kc_id"));}catch(Exception ex){synced=false;}}
   audit("BINDING_REVOKED",admin.getSubject(),agent+":"+app);return Map.of("status","REVOKED","keycloak_sync",synced?"OK":"FAILED");
  }
- @GetMapping("/api/v1/admin/bindings") Object bindings(){return db.queryForList("SELECT agent_id,app_id,local_subject,scopes,enabled,valid_until,group_id,assignment_revision FROM binding LIMIT 100");}
+ @GetMapping("/api/v1/admin/bindings") Object bindings(){return db.queryForList("SELECT agent_id,app_id,local_subject,scopes,enabled,valid_until,group_id,assignment_revision,owner_id FROM binding LIMIT 100");}
  @PostMapping("/api/v1/admin/api-keys") Object createKey(@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){UUID agent=id(m,"agent_id"),app=id(m,"app_id"),id=UUID.randomUUID();var g=grant(agent,app,"API_KEY");String scope=scopes(m);if(!scopeSet(str(g,"scopes")).containsAll(scopeSet(scope)))throw bad();String secret=Crypto.random();db.update("INSERT INTO api_key(id,agent_id,app_id,secret_hash,scopes,binding_epoch,expires_at) VALUES(?,?,?,?,?,?,now()+interval '30 days')",id,agent,app,digest(secret),scope,g.get("binding_epoch"));audit("API_KEY_CREATED",admin.getSubject(),id.toString());return Map.of("id",id,"api_key","agk_"+id+"."+secret);}
  @GetMapping("/api/v1/admin/api-keys") Object keys(){return db.queryForList("SELECT id,agent_id,app_id,scopes,expires_at,enabled FROM api_key ORDER BY expires_at DESC LIMIT 100");}
  @DeleteMapping("/api/v1/admin/api-keys/{id}") Object revokeKey(@PathVariable UUID id,@AuthenticationPrincipal Jwt admin){db.update("UPDATE api_key SET enabled=false WHERE id=?",id);audit("API_KEY_REVOKED",admin.getSubject(),id.toString());return Map.of("status","REVOKED");}
@@ -101,6 +102,7 @@ import java.util.*;
         "binding_epoch",epoch,"credential_id",credential));
     if(g.get("group_id")!=null)reply.put("assignment_version",
         g.get("group_id")+":"+g.get("assignment_revision")+":"+g.get("group_revision"));
+    else if(g.get("owner_id")!=null)reply.put("assignment_version","directory:"+g.get("assignment_revision"));
     return reply;
    }
    audit("AUTHENTICATED",agent.toString(),app.toString());return Map.of("active",true,"agent_id",agent,"local_subject",g.get("local_subject"),"scopes",new TreeSet<>(effective),"auth_method",method,"credential_id",credential);

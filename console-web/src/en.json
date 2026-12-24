@@ -95,5 +95,15 @@
   "groupError": "Request failed. Refresh and check versions, name and scopes.",
   "members": "Enabled bindings",
   "group_id": "Group ID",
-  "assignment_revision": "Assignment revision"
+  "assignment_revision": "Assignment revision",
+  "directoryLinks": "Directory ownership",
+  "directoryHint": "Look up an external ID. Only eligible bindings and this person’s bindings in the first 100 records are shown. Offboarding disables linked bindings across applications. Do not link shared agents.",
+  "externalId": "External ID",
+  "lookupUser": "Find person",
+  "owner_id": "Directory owner ID",
+  "linked": "Linked",
+  "linkOwner": "Link person",
+  "reauthorize": "Reauthorize",
+  "linkConfirm": "Link or reauthorize this person for the selected binding?",
+  "linkError": "Check the person and binding and search again."
 }

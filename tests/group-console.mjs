@@ -11,6 +11,7 @@ export async function assignFromConsole(chromium,dir,app,agent,scopes){
   try{
     const page=await browser.newPage()
     page.setDefaultTimeout(15000)
+    page.on('response',r=>{if(r.status()>=400)console.log(r.status(),r.url().split('?')[0])})
     page.on('dialog',dialog=>dialog.accept())
     await page.goto('http://localhost:5173/')
     await page.fill('#username','operator')
@@ -20,6 +21,7 @@ export async function assignFromConsole(chromium,dir,app,agent,scopes){
     await page.locator('main form').first().locator('select').first().selectOption(app)
     const panel=page.locator('#app-groups')
     const editor=panel.locator('form').first()
+    await panel.getByText('Create group',{exact:true}).locator('xpath=self::button[not(@disabled)]').waitFor()
     await editor.locator('input').nth(0).fill('Service desk')
     await editor.locator('input').nth(1).fill(scopes)
     await panel.getByText('Create group',{exact:true}).click()
@@ -30,6 +32,12 @@ export async function assignFromConsole(chromium,dir,app,agent,scopes){
     assert.match(await assign.locator('p').innerText(),/proxy:llm:chat/)
     await panel.getByText('Assign group',{exact:true}).click()
     await panel.locator('tbody tr td:nth-child(4)').filter({hasText:/^1$/}).waitFor()
+    const directory=page.locator('#directory-links')
+    await directory.locator('input').fill('hr-lab')
+    await directory.getByText('Find person',{exact:true}).click()
+    await directory.getByText('Link person',{exact:true}).click()
+    await directory.getByText('Linked',{exact:true}).waitFor()
+    console.log('IAM console linked the directory user to the selected binding')
     console.log('IAM console created and assigned an application group')
   }finally{
     await browser.close()
