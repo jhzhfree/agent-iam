@@ -135,14 +135,20 @@ public class Directory {
         if(!List.of(PROTOCOL+"PatchOp").equals(body.get("schemas"))
             ||!(body.get("Operations") instanceof List<?> ops)||ops.size()!=1
             ||!(ops.getFirst() instanceof Map<?,?> op)||!"replace".equalsIgnoreCase(text(op,"op"))
-            ||!"active".equalsIgnoreCase(text(op,"path"))||!(op.get("value") instanceof Boolean active))
+            )throw Api.bad();
+        boolean transfer=(ENTERPRISE+":department").equalsIgnoreCase(text(op,"path"));
+        if(!transfer && (!"active".equalsIgnoreCase(text(op,"path"))||!(op.get("value") instanceof Boolean)))
             throw Api.bad();
         Change change=api.tx.execute(status->{
             var row=read(id,true);
             if(!version(row).equals(match))throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
-            if(!active.equals(row.get("active"))){
-                row=api.one("UPDATE directory_user SET active=?,revision=revision+1 WHERE id=? RETURNING *",active,id);
-                if(!active){
+            boolean active=(Boolean)row.get("active");
+            String department=transfer?text(op,"value"):(String)row.get("department");
+            if(!transfer)active=(Boolean)op.get("value");
+            boolean moved=!department.equals(row.get("department"));
+            if(moved || !Boolean.valueOf(active).equals(row.get("active"))){
+                row=api.one("UPDATE directory_user SET active=?,department=?,revision=revision+1 WHERE id=? RETURNING *",active,department,id);
+                if(moved || !active){
                     api.db.update("UPDATE task_delegation SET revoked=true WHERE owner_id=? AND NOT revoked",id);
                     api.db.update("""
                         UPDATE binding SET enabled=false,binding_epoch=gen_random_uuid(),
@@ -157,10 +163,10 @@ public class Directory {
                         WHERE b.owner_id=? AND b.agent_id=e.agent_id AND b.app_id=e.app_id AND e.status<>'REVOKED'
                         """,id);
                 }
-                api.audit(active?"DIRECTORY_REACTIVATED":"DIRECTORY_OFFBOARDED",admin.getSubject(),id+":"+row.get("revision"));
+                api.audit(moved?"DIRECTORY_TRANSFERRED":active?"DIRECTORY_REACTIVATED":"DIRECTORY_OFFBOARDED",admin.getSubject(),id+":"+row.get("revision"));
             }
-            // Repeating a deactivation retries only already-revoked clients.
-            List<String> clients=active?List.of():api.db.queryForList("""
+            // Repeating a transfer or deactivation retries only already-revoked clients.
+            List<String> clients=active&&!transfer?List.of():api.db.queryForList("""
                 SELECT DISTINCT e.kc_id FROM enrollment e JOIN binding b
                   ON b.agent_id=e.agent_id AND b.app_id=e.app_id
                 WHERE b.owner_id=? AND e.status='REVOKED' AND e.kc_id IS NOT NULL
@@ -255,7 +261,7 @@ public class Directory {
         api.db.update("UPDATE directory_group SET revision=revision+1 WHERE id=?",id);
         // Invalidate approvals even if a user leaves and subsequently rejoins.
         api.db.update("UPDATE application_group SET revision=revision+1 WHERE directory_group_id IN (SELECT ancestor FROM organization_path WHERE descendant=?)",id);
-        api.db.update("UPDATE workforce_app SET revision=revision+1 WHERE review_days>0 AND directory_group_id IN (SELECT ancestor FROM organization_path WHERE descendant=?)",id);
+        api.db.update("UPDATE workforce_app SET revision=revision+1 WHERE (review_days>0 OR EXISTS (SELECT 1 FROM protection_scope WHERE workforce_client_id=workforce_app.client_id)) AND directory_group_id IN (SELECT ancestor FROM organization_path WHERE descendant=?)",id);
         var row=group(id,false);
         api.audit("DIRECTORY_MEMBERS_REPLACED",admin.getSubject(),id+":"+row.get("revision"));
         return ResponseEntity.ok().eTag(version(row)).body(resource(row));

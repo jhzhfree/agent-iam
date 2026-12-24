@@ -444,7 +444,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   await assert.rejects(run(),/Proxy HTTP 403/)
   const registration=await manage('execution/scopes','POST',{agent_id:agent.id,app_id:app.id,scope:order.scope,
     execution_mode:order.execution_mode,route_hash:order.route_hash})
-  const attest=token=>fetch(base+'/api/v1/admin/execution/scopes/'+registration.id+'/attest',{method:'POST',
+  const attest=(token,id=registration.id)=>fetch(base+'/api/v1/admin/execution/scopes/'+id+'/attest',{method:'POST',
     headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
     body:JSON.stringify({proxy_allowed:true,direct_denied:true,policy_blocked:true,evidence:'lab-orders',hours:1})})
   assert.equal((await fetch('http://127.0.0.1:'+fixture.address().port+'/orders',{method:'POST'})).status,403)
@@ -523,6 +523,21 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   await assert.rejects(run(),/Proxy HTTP 403/)
   assert.equal(orderCalls,1)
   console.log('Task delegation, independent evidence, API boundary, direct denial and revocation passed')
+  const linked=await manage('execution/scopes','POST',{agent_id:agent.id,app_id:app.id,scope:order.scope,
+    execution_mode:order.execution_mode,route_hash:order.route_hash,workforce_client_id:'hr-app'})
+  assert.equal((await attest(reviewer,linked.id)).status,200)
+  const linkedTask=randomUUID()
+  const linkedGrant=await manage('execution/scopes/'+linked.id+'/delegations','POST',{
+    owner_id:owner.id,execution_id:linkedTask,minutes:10,mandate:'linked-order'})
+  assert.equal((await self(alice,linkedGrant.id,true)).status,200)
+  assert.equal((await run({execution_id:linkedTask})).output,'ready')
+  const hrRevision=(await manage('workforce/apps','GET')).find(a=>a.client_id==='hr-app').revision
+  const suspended=await manage(hrApp,'PUT',{...config,revision:hrRevision,enabled:false})
+  await assert.rejects(run({execution_id:linkedTask}),/Proxy HTTP 403/)
+  await manage(hrApp,'PUT',{...config,revision:suspended.revision})
+  await assert.rejects(run({execution_id:linkedTask}),/Proxy HTTP 403/)
+  assert.equal(orderCalls,2)
+  console.log('Linked workforce suspension and non-revival passed')
   const org='directory/organization'
   const unit=name=>manage(departments,'POST',{schemas:['urn:ietf:params:scim:schemas:core:2.0:Group'],
     externalId:name,displayName:name,members:[]})

@@ -18,6 +18,8 @@ Octop 与 AI-Tagent 是同一平台。所有受管工作流请求必须显式提
 
 ## 任务委托
 
+代表用户执行时，可填写 workforce_client_id 关联员工应用。复核人需检查该关联与业务工具一致，参见[人员变动与应用联动撤权](lifecycle-access.md)。
+
 autonomous 只使用 Agent 工作负载授权。on_behalf_of 额外要求已关联的有效人员。管理员核对外部用户授权单及受托任务后，向 POST /scopes/{id}/delegations 发送以下内容。owner_id 来自已关联目录记录，不能使用模型提交的用户名。授权限时 1 至 60 分钟，不超过防护证据期限。同一登记和执行号只能签发一次。撤销使用 DELETE /delegations/{delegation_id}。
 
 ```json

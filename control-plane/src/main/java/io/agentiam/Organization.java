@@ -114,7 +114,7 @@ public class Organization {
                 (SELECT ancestor FROM organization_path WHERE (descendant=? AND depth>0) OR descendant=?)
                 """,child,parent);
             api.db.update("""
-                UPDATE workforce_app SET revision=revision+1 WHERE review_days>0 AND directory_group_id IN
+                UPDATE workforce_app SET revision=revision+1 WHERE (review_days>0 OR EXISTS (SELECT 1 FROM protection_scope WHERE workforce_client_id=workforce_app.client_id)) AND directory_group_id IN
                 (SELECT ancestor FROM organization_path WHERE (descendant=? AND depth>0) OR descendant=?)
                 """,child,parent);
             api.db.update("""

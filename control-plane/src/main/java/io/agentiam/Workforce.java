@@ -188,7 +188,7 @@ public class Workforce {
         var rows=api.db.queryForList("""
             SELECT d.id,d.execution_id,d.mandate,d.valid_until,s.agent_id,s.app_id,s.scope,
               a.name AS agent_name,p.name AS app_name,d.consented_at
-            FROM task_delegation d JOIN protection_scope s ON d.protection_id=s.id
+            FROM eligible_delegation d JOIN protection_scope s ON d.protection_id=s.id
             JOIN agent a ON s.agent_id=a.id JOIN application p ON s.app_id=p.id
             WHERE d.owner_id=? AND NOT d.revoked AND d.valid_until>now()
             ORDER BY d.valid_until,d.id
@@ -210,6 +210,7 @@ public class Workforce {
             FROM protection_scope s JOIN binding b USING(agent_id,app_id)
             LEFT JOIN application_group g ON g.app_id=b.app_id AND g.id=b.group_id
             WHERE d.id=? AND d.owner_id=? AND NOT d.revoked AND d.consented_at IS NULL
+              AND EXISTS (SELECT 1 FROM eligible_delegation e WHERE e.id=d.id)
               AND d.protection_id=s.id AND d.valid_until>now() AND s.valid_until>now()
               AND b.enabled AND b.owner_id=d.owner_id AND b.binding_epoch=d.binding_epoch
               AND b.assignment_revision=d.assignment_revision

@@ -42,7 +42,7 @@ class WorkforceTest {
             try{
                 db.execute("SET search_path TO "+schema);
                 var migrations=new ResourceDatabasePopulator();
-                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps","V10__workforce_policy"))
+                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps","V10__workforce_policy","V11__delegated_access"))
                     migrations.addScript(new ClassPathResource("db/migration/"+name+".sql"));
                 migrations.execute(source);
                 var settings=new Settings();
@@ -72,6 +72,8 @@ class WorkforceTest {
                 db.update("INSERT INTO gateway_access(app_id,scope) VALUES (?,'proxy:api:orders')",app);
                 db.update("INSERT INTO protection_scope VALUES (?,?,?,'proxy:api:orders','on_behalf_of','test','op','reviewer','REF',now()+interval '1 hour')",scope,agent,app);
                 var execution=new Execution(api);
+                var invalid=new Execution.Scope(agent,app,"proxy:api:orders","autonomous","a".repeat(64),"crm");
+                assertEquals(400,assertThrows(ResponseStatusException.class,()->execution.register(invalid,admin)).getStatusCode().value());
                 var request=new Execution.Mandate(owner,"order-1","REF",10);
                 var id=(UUID)((Map<?,?>)execution.delegate(scope,request,admin)).get("id");
                 var approve=new Workforce.Choice(true);
@@ -86,6 +88,37 @@ class WorkforceTest {
                 staff.link(owner,new Workforce.Link("subject-1",1L),admin);
                 assertThrows(ResponseStatusException.class,()->staff.decide(pending,approve,strong));
                 assertEquals(0,db.queryForObject("SELECT count(*) FROM task_delegation WHERE NOT revoked",Integer.class));
+                UUID dept=UUID.randomUUID();
+                db.update("INSERT INTO directory_group(id,external_id,display_name) VALUES (?,'D','Sales')",dept);
+                db.update("INSERT INTO organization_path VALUES (?,?,0)",dept,dept);
+                db.update("INSERT INTO directory_member VALUES (?,?,1)",dept,owner);
+                staff.configure("crm",new Workforce.Application("CRM","https://crm.example.org",dept,true,0L),admin);
+                staff.policy("crm",new Workforce.Policy(1,"",0,7),admin);
+                db.update("UPDATE protection_scope SET workforce_client_id='crm' WHERE id=?",scope);
+                var linked=new Execution.Mandate(owner,"order-3","REF",10);
+                assertThrows(ResponseStatusException.class,()->execution.delegate(scope,linked,admin));
+                var reviewer=Jwt.withTokenValue("test").header("alg","RS256").subject("reviewer").build();
+                var identity=db.queryForObject("SELECT binding_id FROM workforce_identity WHERE owner_id=?",UUID.class,owner);
+                staff.review("crm",owner,new Workforce.Review(2,identity,1,0L,true),reviewer);
+                var grant=(UUID)((Map<?,?>)execution.delegate(scope,linked,admin)).get("id");
+                staff.decide(grant,approve,strong);
+                String eligible="SELECT count(*) FROM eligible_delegation WHERE id=?";
+                assertEquals(1,db.queryForObject(eligible,Integer.class,grant));
+                staff.review("crm",owner,new Workforce.Review(2,identity,1,1L,false),reviewer);
+                assertEquals(0,db.queryForObject(eligible,Integer.class,grant));
+                staff.review("crm",owner,new Workforce.Review(2,identity,1,2L,true),reviewer);
+                assertEquals(0,db.queryForObject(eligible,Integer.class,grant));
+                execution.delegate(scope,new Execution.Mandate(owner,"order-4","REF",10),admin);
+                var transfer=Map.<String,Object>of("schemas",List.of(Directory.PROTOCOL+"PatchOp"),
+                    "Operations",List.of(Map.of("op","replace","path",Directory.ENTERPRISE+":department","value","Engineering")));
+                String version=created.getHeaders().getETag();
+                var moved=directory.patch(owner,version,transfer,admin);
+                assertThrows(ResponseStatusException.class,()->directory.patch(owner,version,transfer,admin));
+                assertEquals(moved.getHeaders().getETag(),directory.patch(owner,moved.getHeaders().getETag(),transfer,admin).getHeaders().getETag());
+                assertTrue(db.queryForObject("SELECT active FROM directory_user WHERE id=?",Boolean.class,owner));
+                assertEquals(0,db.queryForObject("SELECT count(*) FROM binding WHERE enabled AND owner_id=?",Integer.class,owner));
+                assertEquals(0,db.queryForObject("SELECT count(*) FROM task_delegation WHERE NOT revoked",Integer.class));
+                assertEquals(1,db.queryForObject("SELECT count(*) FROM audit_event WHERE event_type='DIRECTORY_TRANSFERRED'",Integer.class));
             }finally{db.execute("DROP SCHEMA "+schema+" CASCADE");}
         }
     }

@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -120,7 +120,7 @@ class GatewayDatabaseTest {
                 assertEquals(2,db.queryForObject("SELECT count(*) FROM audit_event WHERE event_type='GROUP_ASSIGNED'",Integer.class));
                 var protection=new Execution(api);
                 var reviewer=Jwt.withTokenValue("review").header("alg","RS256").subject("independent").build();
-                var registration=(Map<?,?>)protection.register(new Execution.Scope(agent,app,scope,"autonomous","a".repeat(64)),admin);
+                var registration=(Map<?,?>)protection.register(new Execution.Scope(agent,app,scope,"autonomous","a".repeat(64),null),admin);
                 UUID id=(UUID)registration.get("id");
                 var reply=new HashMap<String,Object>();
                 reply.put("auth_method","DPOP");

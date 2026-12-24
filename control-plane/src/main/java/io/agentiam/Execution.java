@@ -18,7 +18,7 @@ public class Execution {
         return value;
     }
 
-    record Scope(UUID agent_id,UUID app_id,String scope,String execution_mode,String route_hash) {}
+    record Scope(UUID agent_id,UUID app_id,String scope,String execution_mode,String route_hash,String workforce_client_id) {}
     record Evidence(Boolean proxy_allowed,Boolean direct_denied,Boolean policy_blocked,String evidence,int hours) {}
     record Mandate(UUID owner_id,String execution_id,String mandate,int minutes) {}
 
@@ -35,14 +35,18 @@ public class Execution {
     @PostMapping("/scopes")
     Object register(@RequestBody Scope s,@AuthenticationPrincipal Jwt admin){
         if(!mode(s.execution_mode())||s.route_hash()==null||!s.route_hash().matches("[0-9a-f]{64}"))throw Api.bad();
+        if(s.workforce_client_id()!=null){
+            if(!USER.equals(s.execution_mode()))throw Api.bad();
+            api.one("SELECT client_id FROM workforce_app WHERE client_id=? AND enabled FOR SHARE",s.workforce_client_id());
+        }
         var g=api.grant(s.agent_id(),s.app_id(),"DPOP");
         if(!GatewayAccess.permits(s.scope(),Api.scopeSet(Api.str(g,"scopes")),"DPOP",true))throw Api.bad();
         UUID id=UUID.randomUUID();
         api.db.update("DELETE FROM protection_scope WHERE agent_id=? AND app_id=? AND scope=?",s.agent_id(),s.app_id(),s.scope());
         api.one("""
-            INSERT INTO protection_scope(id,agent_id,app_id,scope,execution_mode,route_hash,registered_by)
-            SELECT ?,?,?,?,?,?,? FROM gateway_access WHERE app_id=? AND scope=? AND enabled RETURNING id
-            """,id,s.agent_id(),s.app_id(),s.scope(),s.execution_mode(),s.route_hash(),admin.getSubject(),s.app_id(),s.scope());
+            INSERT INTO protection_scope(id,agent_id,app_id,scope,execution_mode,route_hash,registered_by,workforce_client_id)
+            SELECT ?,?,?,?,?,?,?,? FROM gateway_access WHERE app_id=? AND scope=? AND enabled RETURNING id
+            """,id,s.agent_id(),s.app_id(),s.scope(),s.execution_mode(),s.route_hash(),admin.getSubject(),s.workforce_client_id(),s.app_id(),s.scope());
         api.audit("SCOPE_REGISTERED",admin.getSubject(),id+":"+s.agent_id()+":"+s.app_id()+":"+s.scope()+":"+s.route_hash());
         return Map.of("id",id);
     }
@@ -67,14 +71,16 @@ public class Execution {
         api.one("SELECT id FROM directory_user WHERE id=? AND active FOR SHARE",d.owner_id());
         var row=api.one("""
             INSERT INTO task_delegation(id,protection_id,owner_id,binding_epoch,assignment_revision,
-              group_revision,execution_id,mandate,valid_until)
+              group_revision,execution_id,mandate,valid_until,workforce_revision,review_revision)
             SELECT ?,s.id,b.owner_id,b.binding_epoch,b.assignment_revision,g.revision,?,?,
-              least(s.valid_until,now()+? * interval '1 minute')
+              least(s.valid_until,e.valid_until,now()+? * interval '1 minute'),e.revision,e.review_revision
             FROM protection_scope s JOIN binding b USING(agent_id,app_id)
             JOIN directory_user u ON u.id=b.owner_id
             JOIN workforce_identity w ON w.owner_id=u.id
+            LEFT JOIN workforce_entitlement e ON e.client_id=s.workforce_client_id AND e.owner_id=u.id
             LEFT JOIN application_group g ON g.app_id=b.app_id AND g.id=b.group_id
             WHERE s.id=? AND s.execution_mode='on_behalf_of' AND s.valid_until>now()
+              AND (s.workforce_client_id IS NULL OR e.owner_id IS NOT NULL)
               AND u.active AND b.enabled AND b.owner_id=?
             ON CONFLICT DO NOTHING RETURNING id,valid_until
             """,UUID.randomUUID(),reference(d.execution_id()),reference(d.mandate()),d.minutes(),id,d.owner_id());
@@ -107,7 +113,7 @@ public class Execution {
             reply.put("protection_id",s.get("id"));
             if(USER.equals(mode)){
                 var grant=api.one("""
-                    SELECT id,owner_id FROM task_delegation WHERE protection_id=? AND execution_id=?
+                    SELECT id,owner_id FROM eligible_delegation WHERE protection_id=? AND execution_id=?
                       AND consented_at IS NOT NULL AND NOT revoked AND valid_until>now() AND owner_id=? AND binding_epoch=?
                       AND assignment_revision=? AND group_revision IS NOT DISTINCT FROM ?
                     """,s.get("id"),execution,binding.get("owner_id"),binding.get("binding_epoch"),

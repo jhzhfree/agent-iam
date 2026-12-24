@@ -8,7 +8,7 @@
 
 |场景|V1.9 控制点|V2.0 新增行为|
 |---|---|---|
-|调岗|单应用权限组限制可用范围|部门字段仅供记录，管理员仍需逐应用调整分组|
+|调岗|单应用权限组限制可用范围|部门变化撤销旧权限，管理员按新岗位重新分配|
 |离岗|逐绑定撤权，或撤销整个 Agent 的凭证|按人员关联跨应用停用，未关联的绑定不变|
 |复职|检查绑定和组状态|先恢复人员，再逐项确认授权并重新签发凭证|
 
@@ -34,7 +34,7 @@ GET /scim/v2/Users 支持 startIndex 从 1 起、count 默认 50 且最多 100�
 
 ### 43.3 离岗与复职
 
-PATCH /scim/v2/Users/{id} 必须携带最新 If-Match，例如 W/"1"。仅接受一次 replace active 操作。版本缺失或过期返回 412。遇到乱序事件需先向人员系统确认最新任职状态，禁止直接覆盖。
+PATCH /scim/v2/Users/{id} 必须携带最新 If-Match，例如 W/"1"。每次接受一项 replace，可修改 active 或企业扩展 department，详见第 57 章。版本缺失或过期返回 412。遇到乱序事件需先向人员系统确认最新任职状态，禁止直接覆盖。
 
 ```json
 {"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"active","value":false}]}

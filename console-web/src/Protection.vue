@@ -2,7 +2,8 @@
 import {onMounted,ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 const {t}=useI18n()
-type Scope={id:string;agent_id:string;scope:string;execution_mode:string;route_hash:string;status:string;registered_by:string;verified_by:string|null;evidence:string|null;valid_until:string|null}
+const workforce=ref('')
+type Scope={workforce_client_id:string|null;id:string;agent_id:string;scope:string;execution_mode:string;route_hash:string;status:string;registered_by:string;verified_by:string|null;evidence:string|null;valid_until:string|null}
 const props=defineProps<{app:string;api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
 const rows=ref<Scope[]>([]),agent=ref(''),scope=ref(''),mode=ref(''),hash=ref(''),busy=ref(false),error=ref('')
 const selected=ref<Scope>(),evidence=ref(''),hours=ref(24),allowed=ref(false),blocked=ref(false),denied=ref(false)
@@ -31,7 +32,7 @@ async function save(attest:boolean){
   try{
     if(attest)await props.api(base+'/'+row!.id+'/attest','POST',{evidence:evidence.value,hours:hours.value,
       proxy_allowed:allowed.value,direct_denied:denied.value,policy_blocked:blocked.value})
-    else await props.api(base,'POST',{agent_id:agent.value,app_id:props.app,scope:scope.value,execution_mode:mode.value,route_hash:hash.value})
+    else await props.api(base,'POST',{agent_id:agent.value,app_id:props.app,scope:scope.value,execution_mode:mode.value,route_hash:hash.value,workforce_client_id:mode.value==='on_behalf_of'?workforce.value||null:null})
     await load()
   }catch{error.value=t('scopeError')}
   finally{busy.value=false}
@@ -51,6 +52,7 @@ onMounted(load)
     <label>{{t('execMode')}}<select v-model="mode" required><option disabled value="">—</option>
      <option v-for="item in ['autonomous','on_behalf_of']" :key="item" :value="item">{{t(item)}}</option>
     </select></label>
+    <label v-if="mode==='on_behalf_of'">{{t('staffApps')}} · OIDC Client ID<input v-model.trim="workforce" maxlength="100" pattern="[a-zA-Z0-9_\-]+"></label>
     <label>{{t('routeHash')}}<input v-model.trim="hash" required pattern="[a-f0-9]{64}"></label>
    </div>
    <button :disabled="busy">{{t('registerScope')}}</button>
@@ -58,14 +60,14 @@ onMounted(load)
   <div class="table"><table>
    <thead><tr><th v-for="key in ['routeScope','agent_id','execMode','scopeProof','scopeExpiry']" :key="key">{{t(key)}}</th></tr></thead>
    <tbody><tr v-for="r in rows" :key="r.id">
-    <td>{{r.scope}}<details><summary>{{t('routeHash')}}</summary>{{r.route_hash}}<br>{{r.id}}</details></td>
+    <td>{{r.scope}} · {{r.workforce_client_id || '—'}}<details><summary>{{t('routeHash')}}</summary>{{r.route_hash}}<br>{{r.id}}</details></td>
     <td>{{r.agent_id}}</td><td>{{t(r.execution_mode)}}</td>
     <td>{{t('proof_'+r.status)}} · {{r.evidence||'—'}}<br>{{r.registered_by}} → {{r.verified_by||'—'}}</td>
     <td>{{r.valid_until||'—'}}<button v-if="r.status==='PENDING'" :disabled="busy" @click="select(r)">{{t('attestScope')}}</button></td>
    </tr></tbody>
   </table></div>
   <form v-if="selected" @submit.prevent="save(true)">
-   <p>{{selected.agent_id}} · {{selected.scope}} · {{selected.route_hash}}</p>
+   <p>{{selected.agent_id}} · {{selected.scope}} · {{selected.route_hash}} · OIDC {{selected.workforce_client_id || '—'}}</p>
    <label><input type="checkbox" v-model="allowed" required>{{t('proxyAllowed')}}</label>
    <label><input type="checkbox" v-model="denied" required>{{t('directDenied')}}</label>
    <label><input type="checkbox" v-model="blocked" required>{{t('policyBlocked')}}</label>
