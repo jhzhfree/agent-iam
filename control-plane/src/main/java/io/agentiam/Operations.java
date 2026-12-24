@@ -30,6 +30,33 @@ public class Operations {
             """);
     }
 
+    @GetMapping("/history")
+    List<Map<String,Object>> history(@RequestParam UUID app, @RequestParam UUID agent, @RequestParam String scope){
+        if(!GatewayAccess.ROUTE.matcher(scope).matches())throw Api.bad();
+        String prefix=app+":"+agent+":"+scope+":";
+        // Preserve registration links after protection_scope is replaced. Never return raw audit targets.
+        return api.db.queryForList("""
+            WITH registrations AS (
+                SELECT id,split_part(target,':',1) AS registration
+                FROM audit_event WHERE event_type='SCOPE_REGISTERED'
+                  AND starts_with(substr(target,38),?)
+            ), actions AS (
+                SELECT id,event_type,actor,created_at,
+                    CASE WHEN event_type IN ('ROUTE_CLAIM','ROUTE_CLOSE') THEN substr(target,?) END AS detail
+                FROM audit_event
+                WHERE (event_type IN ('ROUTE_CLAIM','ROUTE_CLOSE','COVERAGE_REQUIRED') AND starts_with(target,?))
+                   OR id IN (SELECT id FROM registrations)
+                   OR (event_type='SCOPE_ATTESTED' AND split_part(target,':',1) IN (SELECT registration FROM registrations))
+                ORDER BY id DESC LIMIT 30
+            ), authorizations AS (
+                SELECT id,event_type,actor,created_at,split_part(target,':',5) AS detail
+                FROM audit_event WHERE event_type='GATEWAY_AUTHORIZED' AND actor=? AND starts_with(target,?)
+                ORDER BY id DESC LIMIT 10
+            )
+            SELECT * FROM actions UNION ALL SELECT * FROM authorizations ORDER BY id DESC
+            """,agent+":"+app+":"+scope+":",prefix.length()+1,prefix,agent.toString(),app+":"+scope+":");
+    }
+
     record Action(UUID app_id, UUID agent_id, String scope, Long revision, String action, String ticket){}
 
     @PostMapping

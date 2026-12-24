@@ -3,10 +3,10 @@ import {computed,ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 const {t}=useI18n()
 const props=defineProps<{app:string,edges:Edge[]}>()
-type Edge={user:number;octop:string;agent:string;cron:string;enabled:boolean;server:string;scope:string;issues:string[];id:string}
+type Edge={instance?:string;user:number;octop:string;agent:string;cron:string;enabled:boolean;server:string;scope:string;issues:string[];id:string}
 const query=ref(''), risks=ref(false)
 const visible=computed(()=>props.edges.filter(e=>(!risks.value||e.issues.length)&&
- [e.user,e.octop,e.agent,e.cron,e.server,e.scope,...e.issues].join(' ').toLowerCase().includes(query.value.toLowerCase())))
+ [e.instance,e.user,e.octop,e.agent,e.cron,e.server,e.scope,...e.issues].join(' ').toLowerCase().includes(query.value.toLowerCase())))
 const tasks=computed(()=>props.edges.filter(e=>e.issues.length))
 function download(){
  const data=JSON.stringify({app:props.app,tasks:tasks.value},null,2)
@@ -29,7 +29,7 @@ function download(){
   <div class="table"><table>
    <thead><tr><th>Octop</th><th>{{t('agent_id')}}</th><th>{{t('wfCron')}}</th><th>MCP</th><th>{{t('routeScope')}}</th><th>{{t('linkFinding')}}</th></tr></thead>
    <tbody><tr v-for="e in visible" :key="e.id">
-    <td>#{{e.user}} → {{e.octop||'—'}}</td><td>{{e.agent||'—'}}</td>
+    <td><b v-if="e.instance">{{e.instance}} · </b>#{{e.user}} → {{e.octop||'—'}}</td><td>{{e.agent||'—'}}</td>
     <td>{{e.cron||'—'}} <span v-if="e.cron">{{t(String(e.enabled))}}</span></td>
     <td>{{e.server||'—'}}</td><td>{{e.scope||'—'}}</td>
     <td :class="{error:e.issues.length}">{{e.issues.join(' · ')||'—'}}</td>

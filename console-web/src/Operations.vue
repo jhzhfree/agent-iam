@@ -2,7 +2,10 @@
 import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import Glyph from './Glyph.vue'
-type Route={app_id:string;agent_id:string;scope:string;application:string;agent:string;required:boolean;finding:string;state:string;revision:number;assignee:string|null;ticket:string|null;valid_until:string|null;expected_mode:string|null}
+import type {Route} from './route'
+import RouteHistory from './RouteHistory.vue'
+import RouteGraph from './RouteGraph.vue'
+const graph=ref(false)
 const props=defineProps<{api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
 defineEmits<{inspect:[id:string]}>()
 const {t,locale}=useI18n()
@@ -87,10 +90,14 @@ defineExpose({load})
   </section>
  </div>
  <section class="queue">
-  <h2>{{t('opQueue')}} <small>{{filtered.length}}</small></h2>
+  <div class="view-switch">
+   <h2>{{t('opQueue')}} <small>{{filtered.length}}</small></h2>
+   <div class="states"><button :aria-pressed="!graph" @click="graph=false">{{t('listView')}}</button><button id="graph-mode" :aria-pressed="graph" @click="graph=true">{{t('graphView')}}</button></div>
+  </div>
   <div class="tools"><div class="states"><button v-for="k in ['ALL','GAPS','TODO','OPEN','VERIFIED']" :key="k" :aria-pressed="state===k" @click="state=k">{{t('op'+k)}}</button></div>
   <div class="find"><Glyph name="search"/><input type="search" :placeholder="t('opSearch')" :aria-label="t('opSearch')" v-model.trim="query"></div></div>
-  <div v-if="filtered.length" class="scroll"><table><thead><tr><th v-for="k in ['routeScope','applications','agents','linkFinding','opTicket','opAction']" :key="k">{{t(k)}}</th></tr></thead>
+  <RouteGraph v-if="graph&&filtered.length" :rows="filtered" @choose="choose"/>
+  <div v-else-if="filtered.length" class="scroll"><table><thead><tr><th v-for="k in ['routeScope','applications','agents','linkFinding','opTicket','opAction']" :key="k">{{t(k)}}</th></tr></thead>
    <tbody><tr v-for="r in filtered.slice(page*8,page*8+8)" :key="r.app_id+r.agent_id+r.scope">
     <td><b>{{r.scope}}</b></td><td>{{r.application}}</td><td>{{r.agent}}</td>
     <td><span class="pill" :class="r.finding">{{t('cov'+r.finding)}}</span></td>
@@ -98,7 +105,7 @@ defineExpose({load})
     <td><button class="action" @click="choose(r)">{{t(r.state==='TODO'?'opClaim':r.state==='OPEN'&&r.finding==='VERIFIED'?'opClose':'opDetails')}} <Glyph name="arrow"/></button></td>
    </tr></tbody></table></div>
   <p v-else class="empty-state">{{t(rows.length?'opEmpty':'opStart')}} <button v-if="!rows.length" @click="$emit('inspect','')">{{t('gateway')}}</button></p>
-  <div class="pager" v-if="filtered.length>8"><button :disabled="!page" @click="page--">‹</button>{{page+1}} / {{Math.ceil(filtered.length/8)}}<button :disabled="(page+1)*8>=filtered.length" @click="page++">›</button></div>
+  <div class="pager" v-if="!graph&&filtered.length>8"><button :disabled="!page" @click="page--">‹</button>{{page+1}} / {{Math.ceil(filtered.length/8)}}<button :disabled="(page+1)*8>=filtered.length" @click="page++">›</button></div>
  </section>
  <p class="note">{{t('covHint')}}</p>
  </template>
@@ -115,6 +122,7 @@ defineExpose({load})
    <label v-if="selected.state==='TODO'">{{t('opTicket')}}<input required pattern="[a-zA-Z0-9_.:\-]{1,128}" maxlength="128" v-model.trim="ticket"></label>
    <p v-if="selected.state==='OPEN'">{{t('opIndependent')}}</p>
    <p class="error" role="alert" v-if="message">{{message}}</p>
+   <RouteHistory :route="selected" :api="api"/>
    <div class="buttons"><button type="button" @click="modal?.close()">{{t('close')}}</button>
     <button type="button" @click="$emit('inspect',selected.app_id)">{{t('gateway')}}</button>
     <button class="primary" v-if="selected.state==='TODO'||(selected.state==='OPEN'&&selected.finding==='VERIFIED')" :disabled="busy||failed||!!message">{{t(selected.state==='TODO'?'opClaim':'opClose')}}</button>
@@ -123,3 +131,8 @@ defineExpose({load})
  </dialog>
 </div>
 </template>
+
+<style scoped>
+.view-switch{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.view-switch h2{margin:0}
+</style>

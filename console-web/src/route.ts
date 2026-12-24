@@ -1,0 +1,1 @@
+export type Route={app_id:string;agent_id:string;scope:string;application:string;agent:string;required:boolean;finding:string;state:string;revision:number;assignee:string|null;ticket:string|null;valid_until:string|null;expected_mode:string|null}

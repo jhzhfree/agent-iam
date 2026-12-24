@@ -153,6 +153,19 @@ class GatewayDatabaseTest {
                 assertEquals(1L,coverage.report(app).get("verified"));
                 check.run();
                 assertEquals(id,reply.get("protection_id"));
+                var history=ops.history(app,agent,scope);
+                assertEquals(List.of("GATEWAY_AUTHORIZED","ROUTE_CLOSE","SCOPE_ATTESTED",
+                        "SCOPE_REGISTERED","ROUTE_CLAIM","COVERAGE_REQUIRED"),
+                        history.stream().limit(6).map(e->e.get("event_type")).toList());
+                assertEquals("autonomous",history.getFirst().get("detail"));
+                assertEquals("SEC-1",history.get(1).get("detail"));
+                assertFalse(history.toString().contains("SEC-123"));
+                for(int i=0;i<12;i++)check.run();
+                assertEquals(15,ops.history(app,agent,scope).size());
+                assertTrue(ops.history(app,UUID.randomUUID(),scope).isEmpty());
+                assertTrue(ops.history(UUID.randomUUID(),agent,scope).isEmpty());
+                assertTrue(ops.history(app,agent,scope+"x").isEmpty());
+                assertThrows(ResponseStatusException.class,()->ops.history(app,agent,"proxy:api:*"));
                 denied.run(); // API keys cannot bypass a registered scope.
                 request.put("route_hash","b".repeat(64));
                 assertThrows(ResponseStatusException.class,check::run);

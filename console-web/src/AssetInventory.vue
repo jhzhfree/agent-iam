@@ -54,13 +54,13 @@ async function load(e:Event){
   const local=links.filter(e=>e.app===props.app)
   const ids=new Set<string>()
   for(const e of local){
-   if(!Number.isSafeInteger(e.user)||typeof e.enabled!=='boolean'||!strings(e.issues)||
+   if((e.instance!==undefined&&(typeof e.instance!=='string'||!/^[a-zA-Z0-9_-]{0,64}$/.test(e.instance)))||!Number.isSafeInteger(e.user)||typeof e.enabled!=='boolean'||!strings(e.issues)||
       ![e.id,e.octop,e.agent,e.scope,e.cron,e.server].every(v=>typeof v==='string')||
       !/^[a-f0-9]{64}$/.test(e.id)||ids.has(e.id))throw Error()
    ids.add(e.id)
   }
-  edges.value=local.map(({user,enabled,issues,id,octop,agent,scope,cron,server})=>
-   ({user,enabled,issues,id,octop,agent,scope,cron,server}))
+  edges.value=local.map(({instance,user,enabled,issues,id,octop,agent,scope,cron,server})=>
+   ({instance,user,enabled,issues,id,octop,agent,scope,cron,server}))
   filename.value=file.name;rows.value=next;status.value=next.length?'':'noAssets'
  }catch{status.value='invalidAssets'}
 }

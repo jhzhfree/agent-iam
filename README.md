@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V4.1 资产关系图、审计时间线与多实例采集](docs/zh-CN/route-graph.md)
 - [V4.0 治理运营中心与整改工单](docs/zh-CN/operations.md)
 - [V3.9 Octop 工作流关系核对与整改](docs/zh-CN/workflow-inventory.md)
 - [V3.8 资产核对控制台与纳管计划](docs/zh-CN/asset-console.md)
