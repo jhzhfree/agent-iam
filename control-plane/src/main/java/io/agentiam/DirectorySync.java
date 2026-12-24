@@ -17,12 +17,50 @@ public class DirectorySync {
     DirectorySync(Directory directory,Api api){this.directory=directory;this.api=api;}
 
     private static ResponseStatusException forbidden(){return new ResponseStatusException(HttpStatus.FORBIDDEN);}
-    static String source(Jwt token){
+    private String source(Jwt token){
         String source=token.getClaimAsString("directory_source");
         if(source==null || !source.matches("[a-z][a-z0-9_-]{0,31}") ||
            !("agentiam-sync-"+source).equals(token.getClaimAsString("azp")) ||
            token.getSubject()==null || !token.getExpiresAt().isAfter(java.time.Instant.now()))throw forbidden();
+        if(Boolean.TRUE.equals(api.db.queryForObject("SELECT EXISTS (SELECT 1 FROM directory_source WHERE source=? AND NOT enabled)",Boolean.class,source)))throw forbidden();
         return source;
+    }
+    record Start(Boolean applying){}
+    record Finish(String status,String stage,Integer changes,Integer conflicts,Integer writes){}
+
+    @Transactional
+    @PostMapping("/Runs")
+    Object start(@RequestBody Start start,@AuthenticationPrincipal Jwt token){
+        String src=source(token);
+        if(start.applying()==null)throw Api.bad();
+        api.db.update("INSERT INTO directory_source(source) VALUES(?) ON CONFLICT DO NOTHING",src);
+        if(!Boolean.TRUE.equals(api.one("SELECT enabled FROM directory_source WHERE source=? FOR UPDATE",src).get("enabled")))
+            throw forbidden();
+        var rows=api.db.queryForList("""
+            INSERT INTO directory_run(source,actor,applying)
+            SELECT ?,?,? WHERE NOT EXISTS (
+              SELECT 1 FROM directory_run WHERE source=? AND status='RUNNING'
+                AND started_at>=clock_timestamp()-interval '15 minutes')
+            RETURNING id
+            """,src,token.getSubject(),start.applying(),src);
+        if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT);
+        return rows.getFirst();
+    }
+
+    @PostMapping("/Runs/{id}")
+    Object finish(@PathVariable UUID id,@RequestBody Finish f,@AuthenticationPrincipal Jwt token){
+        String src=source(token);
+        if(f.status()==null||f.stage()==null||!Set.of("SUCCESS","FAILED","CONFLICT","DEFERRED").contains(f.status())||
+           !Set.of("USERS","GROUPS").contains(f.stage())||f.changes()==null||f.changes()<0||
+           f.conflicts()==null||f.conflicts()<0||f.writes()==null||f.writes()<0)throw Api.bad();
+        var rows=api.db.queryForList("""
+            UPDATE directory_run SET status=?,stage=?,changes=?,conflicts=?,writes=?,finished_at=clock_timestamp()
+            WHERE id=? AND source=? AND actor=? AND status='RUNNING'
+              AND started_at>=clock_timestamp()-interval '15 minutes' AND (applying OR ?=0)
+            RETURNING id
+            """,f.status(),f.stage(),f.changes(),f.conflicts(),f.writes(),id,src,token.getSubject(),f.writes());
+        if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT);
+        return rows.getFirst();
     }
     private static void check(String source,Object external,boolean group){
         String prefix=source+(group?":group:":":");

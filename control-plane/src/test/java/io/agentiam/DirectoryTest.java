@@ -29,7 +29,7 @@ class DirectoryTest {
             try{
                 db.execute("SET search_path TO "+schema);
                 var migrations=new ResourceDatabasePopulator();
-                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps","V10__workforce_policy","V11__delegated_access","V12__identity_events","V13__disable_retry"))
+                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps","V10__workforce_policy","V11__delegated_access","V12__identity_events","V13__disable_retry","V14__directory_runs"))
                     migrations.addScript(new ClassPathResource("db/migration/"+name+".sql"));
                 migrations.execute(source);
                 var settings=new Settings();
@@ -39,6 +39,24 @@ class DirectoryTest {
                 var api=new Api(db,settings,null,new TransactionTemplate(new DataSourceTransactionManager(source)),kc,null);
                 var admin=Jwt.withTokenValue("test").header("alg","RS256").subject("operator").build();
                 var directory=new Directory(api);
+                var sync=new DirectorySync(directory,api);
+                var sources=new DirectorySources(api);
+                var machine=Jwt.withTokenValue("test").header("alg","RS256").subject("connector")
+                    .claim("azp","agentiam-sync-east").claim("directory_source","east")
+                    .expiresAt(java.time.Instant.now().plusSeconds(60)).build();
+                var start=new DirectorySync.Start(false);
+                UUID oldRun=(UUID)((Map<?,?>)sync.start(start,machine)).get("id");
+                db.update("UPDATE directory_run SET started_at=now()-interval '46 minutes'");
+                var stale=(Map<?,?>)((List<?>)sources.list()).getFirst();
+                assertEquals(true,stale.get("overdue"));
+                assertEquals("STALE",stale.get("status"));
+                var finish=new DirectorySync.Finish("SUCCESS","USERS",0,0,0);
+                assertThrows(ResponseStatusException.class,()->sync.finish(oldRun,finish,machine));
+                UUID newRun=(UUID)((Map<?,?>)sync.start(start,machine)).get("id");
+                assertThrows(ResponseStatusException.class,()->sync.finish(newRun,
+                    new DirectorySync.Finish("SUCCESS","USERS",1,0,1),machine));
+                sync.finish(newRun,finish,machine);
+                assertEquals("SUCCESS",((Map<?,?>)((List<?>)sources.history("east")).getFirst()).get("status"));
                 var person=Map.<String,Object>of("schemas",List.of(Directory.CORE),"externalId","hr-001","userName","Alice","active",true);
                 var created=directory.create(person,admin);
                 UUID owner=(UUID)((Map<?,?>)created.getBody()).get("id");

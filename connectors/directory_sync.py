@@ -252,7 +252,7 @@ def scim(origin, token, ca=None, resource='Users'):
 
 
 def transport(opener, origin, token, resource='Users'):
-    if resource not in ('Users', 'Groups'):
+    if resource not in ('Users', 'Groups', 'Runs'):
         raise ValueError('invalid resource')
     def send(method, path='', data=None, version=None):
         prefix = '/api/v1/sync/' if callable(token) else '/api/v1/admin/'

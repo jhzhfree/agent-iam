@@ -23,6 +23,27 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scheduled.run('east', {'source':'west'}, 'dummy')
 
+    def test_failure_reports_counts_without_exception_text(self):
+        cfg = {'source':'north', 'iam':'https://iam.example.org', 'groups':[{}], 'scheduled_apply':True}
+        runs = Mock(return_value={'id':'run-1'})
+        with patch.object(scheduled, 'machine_token'), patch.object(scheduled, 'read_ldap'), \
+             patch.object(scheduled, 'scim', side_effect=[runs,Mock(),Mock()]), \
+             patch.object(scheduled, 'reconcile', return_value={'counts':{},'writes':1,'changes':['private']}), \
+             patch.object(scheduled, 'sync_groups', side_effect=ValueError('private')), \
+             contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(ValueError):
+                scheduled.run('north', cfg, 'dummy')
+        runs.assert_called_with('POST','/run-1',{'stage':'GROUPS','status':'FAILED',
+                                                'changes':1,'conflicts':0,'writes':1})
+
+    def test_rejected_start_prevents_source_read(self):
+        cfg = {'source':'north', 'iam':'https://iam.example.org'}
+        with patch.object(scheduled, 'machine_token'), patch.object(scheduled, 'read_ldap') as read, \
+             patch.object(scheduled, 'scim', return_value=Mock(side_effect=PermissionError())):
+            with self.assertRaises(PermissionError):
+                scheduled.run('north', cfg, 'dummy')
+            read.assert_not_called()
+
     def test_schedule(self):
         cfg = {'source':'north', 'iam':'https://iam.example.org', 'groups':[{}]}
         with patch.object(scheduled, 'machine_token'), patch.object(scheduled, 'read_ldap'), \
@@ -37,7 +58,7 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual(scheduled.run('north', cfg, 'dummy'), 2)
             groups.assert_not_called()
             users.return_value['counts'] = {}
-            groups.return_value = {'writes':1, 'cost':2}
+            groups.return_value = {'writes':1, 'cost':2, 'changes':[{}]}
             self.assertEqual(scheduled.run('north', cfg, 'dummy'), 0)
             self.assertTrue(groups.call_args.args[3])
             self.assertNotIn('sensitive', log.getvalue())
