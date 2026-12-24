@@ -488,6 +488,28 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
     assert.equal((await self(appToken)).status,401)
     assert.equal((await appAccess(appToken,'another-app')).status,401)
     assert.equal((await (await appAccess(appToken)).json()).active,true)
+    const policy=(revision,required_acr,review_days)=>manage(hrApp+'/policy','PUT',{revision,required_acr,review_days,max_age_seconds:0})
+    const decision=async()=> (await appAccess(appToken)).json()
+    const strict=await policy(1,'must-step-up',0)
+    assert.equal((await decision()).reason,'ACR_REQUIRED')
+    const pending=await policy(strict.revision,'',7)
+    assert.equal((await decision()).reason,'REVIEW_REQUIRED')
+    assert.equal((await (await self(alice)).json()).applications.length,0)
+    const roster=async()=> (await manage(hrApp+'/reviews','GET')).find(r=>r.owner_id===owner.id)
+    const path=hrApp+'/reviews/'+owner.id
+    const record=await roster()
+    assert.equal(record.status,'PENDING')
+    const vote=({revision,binding_id,user_revision,review_revision},approve)=>({revision,binding_id,user_revision,review_revision,approve})
+    await assert.rejects(manage(path,'PUT',vote(record,true)),/returned 401/)
+    const review=async(row,approve)=> (await fetch(base+'/api/v1/admin/'+path,{method:'PUT',
+      headers:{Authorization:'Bearer '+reviewer,'Content-Type':'application/json'},body:JSON.stringify(vote(row,approve))})).status
+    assert.equal(await review(record,true),200)
+    assert.equal((await decision()).active,true)
+    assert.equal(await review(record,false),409)
+    assert.equal(await review(await roster(),false),200)
+    assert.equal((await decision()).active,false)
+    await policy(pending.revision,'',0)
+    console.log('Workforce policy, review and revocation passed')
   }else assert.equal((await self(alice,delegation.id,true)).status,200)
   assert.equal((await self(alice,delegation.id,true)).status,404)
   await assert.rejects(run({execution_id:randomUUID()}),/Proxy HTTP 403/)
@@ -530,7 +552,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   assert.equal((await report()).source_group_id,dept.id)
   assert.equal((await report()).membership,'MATCH')
   if(appToken){
-    await manage(hrApp,'PUT',{...config,revision:1,directory_group_id:root.id})
+    await manage(hrApp,'PUT',{...config,revision:(await manage('workforce/apps','GET')).find(a=>a.client_id==='hr-app').revision,directory_group_id:root.id})
     assert.equal((await (await appAccess(appToken)).json()).active,true)
   }
   const rev=(await manage(groups,'GET'))[0].revision

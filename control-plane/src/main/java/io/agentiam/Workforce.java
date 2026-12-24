@@ -76,21 +76,88 @@ public class Workforce {
             VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING *
             """,client,app.name(),app.login_url(),app.directory_group_id(),app.enabled())
             : api.db.queryForList("""
-            UPDATE workforce_app SET name=?,login_url=?,directory_group_id=?,enabled=?,revision=revision+1
+            UPDATE workforce_app SET name=?,login_url=?,directory_group_id=?,enabled=?,changed_by=?,revision=revision+1
             WHERE client_id=? AND revision=? RETURNING *
-            """,app.name(),app.login_url(),app.directory_group_id(),app.enabled(),client,app.revision());
+            """,app.name(),app.login_url(),app.directory_group_id(),app.enabled(),admin.getSubject(),client,app.revision());
         if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT);
         api.audit("WORKFORCE_APP_UPDATED",admin.getSubject(),client+":"+rows.getFirst().get("revision"));
         return rows.getFirst();
     }
 
-    private static final String ASSIGNED="""
-        SELECT a.client_id,a.name,a.login_url,a.revision FROM workforce_app a
-        WHERE a.enabled AND EXISTS (
+    record Policy(long revision,String required_acr,Integer max_age_seconds,Integer review_days) {}
+    record Review(long revision,UUID binding_id,long user_revision,Long review_revision,Boolean approve) {}
+
+    @Transactional
+    @PutMapping("/admin/workforce/apps/{client}/policy")
+    Object policy(@PathVariable String client,@RequestBody Policy p,@AuthenticationPrincipal Jwt admin){
+        if(p.required_acr()==null || !p.required_acr().matches("[!-~]{0,255}") ||
+            p.max_age_seconds()==null || p.max_age_seconds()<0 || p.max_age_seconds()>86400 ||
+            p.review_days()==null || p.review_days()<0 || p.review_days()>90)throw Api.bad();
+        var rows=api.db.queryForList("""
+            UPDATE workforce_app SET required_acr=?,max_age_seconds=?,review_days=?,changed_by=?,revision=revision+1
+            WHERE client_id=? AND revision=? RETURNING *
+            """,p.required_acr(),p.max_age_seconds(),p.review_days(),admin.getSubject(),client,p.revision());
+        if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT);
+        api.audit("WORKFORCE_POLICY_UPDATED",admin.getSubject(),client+":"+rows.getFirst().get("revision"));
+        return rows.getFirst();
+    }
+
+    private static final String ELIGIBLE="""
+        SELECT a.client_id,a.name,a.login_url,a.revision,a.required_acr,a.max_age_seconds,a.review_days,
+          w.binding_id,u.id AS owner_id,u.user_name,u.revision AS user_revision,
+          coalesce(r.review_revision,0) AS review_revision,r.valid_until,
+          CASE WHEN a.review_days=0 THEN 'EXEMPT'
+               WHEN r.app_revision IS DISTINCT FROM a.revision OR r.user_revision<>u.revision THEN 'PENDING'
+               WHEN NOT r.approved THEN 'DENIED'
+               WHEN r.valid_until<=statement_timestamp() THEN 'EXPIRED' ELSE 'APPROVED' END AS status
+        FROM workforce_app a CROSS JOIN directory_user u INNER JOIN workforce_identity w ON w.owner_id=u.id
+        LEFT JOIN workforce_review r ON r.binding_id=w.binding_id AND r.client_id=a.client_id
+        WHERE a.enabled AND u.active AND EXISTS (
             SELECT 1 FROM organization_path p JOIN directory_member m ON m.group_id=p.descendant
-            JOIN directory_user u ON u.id=m.user_id AND u.active AND u.revision=m.user_revision
-            WHERE p.ancestor=a.directory_group_id AND u.id=?)
+            WHERE p.ancestor=a.directory_group_id AND m.user_id=u.id AND m.user_revision=u.revision)
         """;
+
+    @GetMapping("/admin/workforce/apps/{client}/reviews")
+    Object roster(@PathVariable String client){
+        return api.db.queryForList(ELIGIBLE+" AND a.client_id=? AND a.review_days>0 ORDER BY u.user_name",client);
+    }
+
+    @Transactional
+    @PutMapping("/admin/workforce/apps/{client}/reviews/{owner}")
+    Object review(@PathVariable String client,@PathVariable UUID owner,@RequestBody Review v,@AuthenticationPrincipal Jwt admin){
+        if(v.approve()==null || v.review_revision()==null || v.binding_id()==null)throw Api.bad();
+        api.one("SELECT revision FROM organization_state FOR SHARE");
+        var app=api.one("SELECT changed_by FROM workforce_app WHERE client_id=? FOR UPDATE",client);
+        if(admin.getSubject().equals(app.get("changed_by")))throw Api.denied();
+        var rows=api.db.queryForList(ELIGIBLE+"""
+             AND a.client_id=? AND a.review_days>0 AND u.id=? AND a.revision=? AND w.binding_id=?
+             AND u.revision=? AND coalesce(r.review_revision,0)=? FOR SHARE OF u,w
+            """,client,owner,v.revision(),v.binding_id(),v.user_revision(),v.review_revision());
+        if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT);
+        var result=api.one("""
+            INSERT INTO workforce_review(client_id,binding_id,app_revision,user_revision,review_revision,approved,reviewed_by,valid_until)
+            VALUES(?,?,?,?,?,?,?,clock_timestamp()+make_interval(days=>?))
+            ON CONFLICT(client_id,binding_id) DO UPDATE SET app_revision=excluded.app_revision,
+              user_revision=excluded.user_revision,review_revision=excluded.review_revision,approved=excluded.approved,
+              reviewed_by=excluded.reviewed_by,valid_until=excluded.valid_until RETURNING *
+            """,client,v.binding_id(),v.revision(),v.user_revision(),v.review_revision()+1,v.approve(),admin.getSubject(),rows.getFirst().get("review_days"));
+        api.audit(v.approve()?"WORKFORCE_RETAINED":"WORKFORCE_REMOVED",admin.getSubject(),client+":"+owner+":"+v.revision());
+        return result;
+    }
+
+    static String evaluate(Map<String,Object> row,Jwt user,long now){
+        if(!Set.of("EXEMPT","APPROVED").contains(row.get("status")))return "REVIEW_REQUIRED";
+        var acr=(String)row.get("required_acr");
+        if(!acr.isEmpty() && !acr.equals(user.getClaims().get("acr")))return "ACR_REQUIRED";
+        int age=(int)row.get("max_age_seconds");
+        if(age>0){
+            Object value=user.getClaims().get("auth_time");
+            long time=value instanceof java.time.Instant i?i.getEpochSecond():
+                value instanceof Long || value instanceof Integer ? ((Number)value).longValue():-1;
+            if(time<=now-age || time>now)return "REAUTH_REQUIRED";
+        }
+        return "ALLOWED";
+    }
 
     @Transactional
     @GetMapping("/workforce/access/{client}")
@@ -98,10 +165,11 @@ public class Workforce {
         if(!client.equals(user.getClaimAsString("azp")) || !user.getExpiresAt().isAfter(java.time.Instant.now()))
             throw Api.denied();
         var owner=person(user).get("id");
-        var assigned=api.db.queryForList(ASSIGNED+" AND a.client_id=?",owner,client);
-        boolean allowed=!assigned.isEmpty();
-        api.audit(allowed?"WORKFORCE_ACCESS_GRANTED":"WORKFORCE_ACCESS_DENIED",owner.toString(),client);
-        return Map.of("active",allowed,"client_id",client,"owner_id",owner);
+        var assigned=api.db.queryForList(ELIGIBLE+" AND u.id=? AND a.client_id=?",owner,client);
+        String reason=assigned.isEmpty()?"NOT_ASSIGNED":evaluate(assigned.getFirst(),user,java.time.Instant.now().getEpochSecond());
+        boolean allowed=reason.equals("ALLOWED");
+        api.audit(allowed?"WORKFORCE_ACCESS_GRANTED":"WORKFORCE_ACCESS_DENIED",owner.toString(),client+":"+reason);
+        return Map.of("active",allowed,"reason",reason,"client_id",client,"owner_id",owner);
     }
 
     private Map<String,Object> person(Jwt user){
@@ -125,7 +193,7 @@ public class Workforce {
             WHERE d.owner_id=? AND NOT d.revoked AND d.valid_until>now()
             ORDER BY d.valid_until,d.id
             """,profile.get("id"));
-        return Map.of("profile",profile,"delegations",rows,"applications",api.db.queryForList(ASSIGNED+" ORDER BY a.name",profile.get("id")));
+        return Map.of("profile",profile,"delegations",rows,"applications",api.db.queryForList("SELECT client_id,name,login_url,revision,required_acr,max_age_seconds,review_days FROM ("+ELIGIBLE+" AND u.id=?) e WHERE status IN ('EXEMPT','APPROVED') ORDER BY name",profile.get("id")));
     }
 
     @Transactional

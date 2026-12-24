@@ -74,7 +74,7 @@
   "gateway": "Proxy access",
   "routeScope": "Route scope",
   "confirmPolicy": "Saving invalidates outstanding approvals for this route.",
-  "policyHelp": "The binding and credential must both grant the scope. DPoP is the default. Policy changes require fresh approval.",
+  "policyHelp": "Blank ACR or zero disables that requirement. The last app or policy editor cannot review access.",
   "saveRoute": "Save policy",
   "revision": "Revision",
   "editRoute": "Edit",
@@ -162,5 +162,15 @@
   "staffHelp": "Configure the workforce OIDC client first. Assignments include descendants. Applications must verify access online.",
   "loginUrl": "HTTPS login URL",
   "saveApp": "Save assignment",
-  "unlinkIdentity": "Unlink and revoke all delegations for this person"
+  "unlinkIdentity": "Unlink and revoke all delegations for this person",
+  "appPolicy": "Authentication and reviews",
+  "ageSeconds": "Authentication age (seconds)",
+  "reviewDays": "Review interval (days)",
+  "policyWarning": "Saving invalidates reviews. Zero days restores group access even for denied members. Continue?",
+  "retainUser": "Approve or renew",
+  "denyUser": "Deny access",
+  "reviewPENDING": "Pending",
+  "reviewAPPROVED": "Approved",
+  "reviewDENIED": "Denied",
+  "reviewEXPIRED": "Expired"
 }

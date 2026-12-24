@@ -255,6 +255,7 @@ public class Directory {
         api.db.update("UPDATE directory_group SET revision=revision+1 WHERE id=?",id);
         // Invalidate approvals even if a user leaves and subsequently rejoins.
         api.db.update("UPDATE application_group SET revision=revision+1 WHERE directory_group_id IN (SELECT ancestor FROM organization_path WHERE descendant=?)",id);
+        api.db.update("UPDATE workforce_app SET revision=revision+1 WHERE review_days>0 AND directory_group_id IN (SELECT ancestor FROM organization_path WHERE descendant=?)",id);
         var row=group(id,false);
         api.audit("DIRECTORY_MEMBERS_REPLACED",admin.getSubject(),id+":"+row.get("revision"));
         return ResponseEntity.ok().eTag(version(row)).body(resource(row));

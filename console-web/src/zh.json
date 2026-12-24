@@ -74,7 +74,7 @@
   "gateway": "代理访问策略",
   "routeScope": "路由权限",
   "confirmPolicy": "保存将更新策略版本，待执行的旧审批将失效。",
-  "policyHelp": "权限必须同时存在于身份绑定和凭证中。默认要求 DPoP，写入新版本后需重新审批。",
+  "policyHelp": "留空 ACR 或填 0 可关闭对应要求。最近修改应用或策略的管理员不能复核本应用。",
   "saveRoute": "保存策略",
   "revision": "版本",
   "editRoute": "编辑",
@@ -162,5 +162,15 @@
   "staffHelp": "先在员工域配置 OIDC 客户端，再向目录组及其下级分配应用。业务端必须在线校验访问权。",
   "loginUrl": "HTTPS 登录地址",
   "saveApp": "保存应用分配",
-  "unlinkIdentity": "解除关联并撤销该人员全部委托"
+  "unlinkIdentity": "解除关联并撤销该人员全部委托",
+  "appPolicy": "认证与复核",
+  "ageSeconds": "认证有效秒数",
+  "reviewDays": "复核周期（天）",
+  "policyWarning": "保存会使已有复核失效。周期设为 0 将恢复按组分配，包括曾被拒绝的成员。确认继续？",
+  "retainUser": "批准或续期",
+  "denyUser": "撤销访问",
+  "reviewPENDING": "待复核",
+  "reviewAPPROVED": "已批准",
+  "reviewDENIED": "已撤销",
+  "reviewEXPIRED": "已过期"
 }

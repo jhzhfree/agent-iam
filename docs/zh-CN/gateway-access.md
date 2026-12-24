@@ -4,7 +4,7 @@
 
 ## 配置
 
-升级控制面时由 Flyway 执行至 V9。V8 和 V9 增加[员工身份与应用单点登录](workforce.md)。V7 增加[执行模式、任务委托和防护登记](execution.md)。V6 增加[组织层级与复核](organization.md)。V5 增加[目录组成员条件](directory-groups.md)。V4 增加[人员目录与跨应用撤权](directory-lifecycle.md)。V3 增加[应用权限组](application-groups.md)。原绑定到期时间为空，原有普通验证协议保持兼容。网关路由默认无授权。建议每个租户独立注册应用并使用独立校验密钥。应用的资源 URI 须等于网关对外的 HTTPS 代理地址，不能带查询参数。
+升级控制面时由 Flyway 执行至 V10。V10 增加[应用认证策略与权限复核](workforce-policy.md)。V8 和 V9 增加[员工身份与应用单点登录](workforce.md)。V7 增加[执行模式、任务委托和防护登记](execution.md)。V6 增加[组织层级与复核](organization.md)。V5 增加[目录组成员条件](directory-groups.md)。V4 增加[人员目录与跨应用撤权](directory-lifecycle.md)。V3 增加[应用权限组](application-groups.md)。原绑定到期时间为空，原有普通验证协议保持兼容。网关路由默认无授权。建议每个租户独立注册应用并使用独立校验密钥。应用的资源 URI 须等于网关对外的 HTTPS 代理地址，不能带查询参数。
 
 1. 创建应用和智能体，绑定 local_subject。确保应用 ID、智能体 ID、主体同时匹配网关受信证书映射。
 2. 按最小权限为绑定授予范围，例如 `proxy:llm:chat proxy:mcp:search`。凭证签发时也必须包含对应范围。收窄绑定立即限制旧凭证，后来新增的权限仍需新凭证。

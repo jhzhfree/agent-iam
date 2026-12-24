@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V2.5 应用认证策略与权限复核](docs/zh-CN/workforce-policy.md)
 - [V2.4 员工身份、企业应用单点登录与本人委托](docs/zh-CN/workforce.md)
 - [执行模式、业务委托和防护登记](docs/zh-CN/execution.md)
 - [V2.2 组织层级与双人复核](docs/zh-CN/organization.md)

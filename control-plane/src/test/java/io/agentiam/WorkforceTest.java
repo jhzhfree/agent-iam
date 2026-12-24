@@ -14,6 +14,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class WorkforceTest {
+    @Test
+    void authenticationTimeIsIndependentOfTokenRefresh(){
+        Map<String,Object> row=Map.of("status","APPROVED","required_acr","2","max_age_seconds",60);
+        var jwt=employee("https://issuer.example","2");
+        assertEquals("REAUTH_REQUIRED",Workforce.evaluate(row,jwt,1000));
+        for(Object time:List.of(940L,1001,"999",false))
+            assertEquals("REAUTH_REQUIRED",Workforce.evaluate(row,Jwt.withTokenValue("test").header("alg","RS256")
+                .claim("acr","2").claim("auth_time",time).issuedAt(java.time.Instant.ofEpochSecond(999)).build(),1000));
+        for(Object time:List.of(941,999L,java.time.Instant.ofEpochSecond(1000)))
+            assertEquals("ALLOWED",Workforce.evaluate(row,Jwt.withTokenValue("test").header("alg","RS256")
+                .claim("acr","2").claim("auth_time",time).build(),1000));
+    }
 
     private Jwt employee(String issuer,String level){
         return Jwt.withTokenValue("test").header("alg","RS256").issuer(issuer)
@@ -30,7 +42,7 @@ class WorkforceTest {
             try{
                 db.execute("SET search_path TO "+schema);
                 var migrations=new ResourceDatabasePopulator();
-                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps"))
+                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps","V10__workforce_policy"))
                     migrations.addScript(new ClassPathResource("db/migration/"+name+".sql"));
                 migrations.execute(source);
                 var settings=new Settings();
