@@ -194,7 +194,9 @@ class GatewayDatabaseTest {
                 assertEquals("EXPIRED",finding.get());
                 db.update("INSERT INTO enrollment(id,agent_id,app_id,code_hash,binding_epoch,expires_at,status,kc_id) VALUES(?,?,?,'fixture',?,now(),'ACTIVE','client')",UUID.randomUUID(),agent,app,UUID.randomUUID());
                 doThrow(new IllegalStateException()).when(kc).disable("client");
-                var revoke=(Map<?,?>)controller.revoke(agent,admin);
+                assertThrows(ResponseStatusException.class,()->controller.revoke(agent,admin,
+                    new GatewayAccess.RevocationReference(UUID.randomUUID()+"/hold1/SEC-45")));
+                var revoke=(Map<?,?>)controller.revoke(agent,admin,null);
                 assertEquals("FAILED",revoke.get("keycloak_sync"));
                 verify(kc).disable("client");
                 denied.run();

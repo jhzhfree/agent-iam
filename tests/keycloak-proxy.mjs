@@ -27,6 +27,7 @@ async function provision(){
   writeFileSync(file,JSON.stringify(fixture),{mode:0o600,flag:'wx'})
   return fixture
 }
+let reference
 const {agent,app}=await provision()
 const akb=process.env.LAB_AKB_DIR
 if(akb)assert.ok(process.env.LAB_OCTOP)
@@ -404,6 +405,12 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
       assert.match(await page.locator('#traceSummary').innerText(),/无独立业务回执/)
       assert.doesNotMatch(await page.locator('#traceContent').innerText(),/review maintenance|accepted|arguments_hash/)
       await page.locator('[data-page=incidents]').click()
+      await page.fill('#riskValue','3')
+      await page.locator('#riskForm button').click()
+      await page.locator('#riskTitle').filter({hasText:'至少 3 次'}).waitFor()
+      await page.locator('#riskValue').fill('5')
+      await page.locator('#riskForm button').click()
+      await page.locator('#riskTitle').filter({hasText:'至少 5 次'}).waitFor()
       await page.locator('#incSearch').fill('ROUTE_PAUSED')
       const finding=page.locator('#incList .incident').first()
       await finding.getByText('路由已停用').waitFor()
@@ -420,6 +427,9 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
       await finding.getByText('详情').click()
       await page.locator('#holdAgent').click()
       await page.locator('#holds').getByText(/SEC-4301/).waitFor()
+      reference=await page.locator('#holds input').inputValue()
+      assert.equal(reference.split('/')[0],agent.id)
+      assert.equal(reference.split('/')[2],'SEC-4301')
       assert.equal(await page.locator('#holds button').count(),0)
       assert.equal((await inspect('ok')).reason,'AGENT_ISOLATED')
       await second.locator('[data-page=incidents]').click()
@@ -677,7 +687,14 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   const useNew=()=>invokeProxy(renewed,tls,{execution_mode:'autonomous',tool_id:'chat',execution_id:randomUUID(),text:'test input'})
   assert.equal((await useNew()).output,'accepted')
   console.log('SCIM deactivation, stale update rejection and explicit re-enrollment passed')
-  const revoked=await manage('agents/'+agent.id+'/revoke-credentials','POST')
+  const revokePath='agents/'+agent.id+'/revoke-credentials'
+  await assert.rejects(manage(revokePath,'POST',{reference:randomUUID()+'/hold/SEC-45'}),/returned 400/)
+  const revoked=await manage(revokePath,'POST',reference?{reference}:undefined)
+  if(reference){
+    const audit=await manage('audit','GET')
+    assert.ok(audit.some(e=>e.event_type==='GATEWAY_REVOCATION_REFERENCE'&&e.target===reference))
+    console.log('Risk threshold and IAM revocation reference passed')
+  }
   assert.equal(revoked.keycloak_sync,'OK')
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await assert.rejects(new AgentClient(identity,keys,true).token(),/Token request failed 40[01]/)

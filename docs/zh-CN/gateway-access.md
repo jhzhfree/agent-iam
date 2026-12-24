@@ -28,3 +28,9 @@
 ## 验证
 
 使用 JDK 21、Maven 3.9 和隔离的 PostgreSQL 实例。在 control-plane 下设置 IAM_TEST_JDBC 为有权创建临时 schema 的测试库 JDBC URL，执行 `mvn test`。未设置时跳过数据库集成用例。测试覆盖到期、续期、强制 DPoP、策略停用、权限精确匹配、撤销和 Keycloak 同步失败。前端使用 `npm install --package-lock=false && npm run build`，目标浏览器须支持 ES2022。
+
+### 网关隔离引用与凭证撤权
+
+在智能体页选择“凭隔离单撤销”，粘贴网关提供的 Agent UUID/隔离记录号/工单号，独立核实目标、工单和跨应用影响后确认。管理接口 POST /api/v1/admin/agents/{agent}/revoke-credentials 可选 JSON 请求体 {"reference":"<Agent UUID>/<隔离记录号>/<工单号>"}。保留原无请求体调用。引用格式错误或 Agent 不一致返回 400。
+
+引用由管理员提供，仅用于关联审计，不证明网关隔离有效。IAM 不查询外部工单或网关。GATEWAY_REVOCATION_REFERENCE 和 CREDENTIALS_REVOKED 在同一本地事务内记录。另行检查 keycloak_sync 和 failed_clients。网关解除隔离不会恢复凭证。

@@ -64,13 +64,22 @@ public class GatewayAccess {
 
     record Revoked(int keys, int enrollments, List<String> clients) {}
 
+    record RevocationReference(String reference) {}
+
     @PostMapping("/agents/{agent}/revoke-credentials")
-    Object revoke(@PathVariable UUID agent,@AuthenticationPrincipal Jwt admin) {
+    Object revoke(@PathVariable UUID agent,@AuthenticationPrincipal Jwt admin,
+                  @RequestBody(required=false) RevocationReference request) {
+        // Operator-provided correlation only. Authorization still comes from the IAM admin session.
+        if (request != null && (request.reference()==null ||
+            !request.reference().matches(agent+"/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}"))) {
+            throw Api.bad();
+        }
         // Commit local revocation first. A provider outage must not restore access.
         Revoked local=api.tx.execute(status -> {
             if(api.db.update("UPDATE binding SET binding_epoch=gen_random_uuid() WHERE agent_id=?",agent)==0) throw Api.bad();
             int keys=api.db.update("UPDATE api_key SET enabled=false WHERE agent_id=? AND enabled",agent);
             int clients=api.db.update("UPDATE enrollment SET status='REVOKED' WHERE agent_id=? AND status<>'REVOKED'",agent);
+            if (request!=null) api.audit("GATEWAY_REVOCATION_REFERENCE",admin.getSubject(),request.reference());
             api.audit("CREDENTIALS_REVOKED",admin.getSubject(),agent.toString());
             return new Revoked(keys,clients,api.db.queryForList(
                 "SELECT DISTINCT kc_id FROM enrollment WHERE agent_id=? AND status='REVOKED' AND kc_id IS NOT NULL",
