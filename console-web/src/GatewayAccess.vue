@@ -6,11 +6,12 @@ import Protection from "./Protection.vue"
 import Organization from "./Organization.vue"
 import DirectoryLinks from './DirectoryLinks.vue'
 import ApplicationGroups from './ApplicationGroups.vue'
-import { ref, watch } from 'vue'
+import { ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 type Policy = { scope: string; enabled: boolean; require_dpop: boolean; revision: number }
 const props = defineProps<{
+  initial?: string
   apps: Record<string, any>[]
   api: (path: string, method?: string, data?: unknown) => Promise<any>
 }>()
@@ -31,6 +32,7 @@ async function load() {
   }
 }
 defineExpose({load})
+onMounted(()=>{if(props.initial)app.value=props.initial})
 watch(app, () => {
   scope.value = ''
   proof.value = enabled.value = true

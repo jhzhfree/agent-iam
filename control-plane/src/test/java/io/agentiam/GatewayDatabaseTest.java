@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -128,6 +128,13 @@ class GatewayDatabaseTest {
                 assertEquals("MISSING",finding.get());
                 denied.run();
                 var reviewer=Jwt.withTokenValue("review").header("alg","RS256").subject("independent").build();
+                var ops=new Operations(api);
+                var claim=new Operations.Action(app,agent,scope,0L,"CLAIM","SEC-1");
+                var close=new Operations.Action(app,agent,scope,1L,"CLOSE","SEC-1");
+                assertEquals("TODO",ops.list().getFirst().get("state"));
+                ops.update(claim,admin);
+                assertThrows(ResponseStatusException.class,()->ops.update(claim,reviewer));
+                assertThrows(ResponseStatusException.class,()->ops.update(close,reviewer));
                 var registration=(Map<?,?>)protection.register(new Execution.Scope(agent,app,scope,"autonomous","a".repeat(64),null),admin);
                 UUID id=(UUID)registration.get("id");
                 assertEquals("PENDING",finding.get());
@@ -139,6 +146,10 @@ class GatewayDatabaseTest {
                 assertThrows(ResponseStatusException.class,()->protection.attest(id,evidence,admin));
                 assertThrows(ResponseStatusException.class,()->protection.attest(id,new Execution.Evidence(true,false,true,"SEC-123",1),reviewer));
                 protection.attest(id,evidence,reviewer);
+                assertEquals("OPEN",ops.list().getFirst().get("state"));
+                assertThrows(ResponseStatusException.class,()->ops.update(close,admin));
+                ops.update(close,reviewer);
+                assertEquals("DONE",ops.list().getFirst().get("state"));
                 assertEquals(1L,coverage.report(app).get("verified"));
                 check.run();
                 assertEquals(id,reply.get("protection_id"));
@@ -148,6 +159,9 @@ class GatewayDatabaseTest {
                 request.put("route_hash","a".repeat(64));
                 db.update("UPDATE protection_scope SET valid_until=now()-interval '1 second'");
                 assertEquals("EXPIRED",finding.get());
+                assertEquals("TODO",ops.list().getFirst().get("state"));
+                assertThrows(ResponseStatusException.class,()->ops.update(claim,admin));
+                ops.update(new Operations.Action(app,agent,scope,2L,"CLAIM","SEC-2"),admin);
                 coverage.save(app,new Coverage.Entry(agent,scope,"autonomous","b".repeat(64),false,"REF",1L),admin);
                 assertEquals("HASH",finding.get());
                 coverage.save(app,new Coverage.Entry(agent,scope,"on_behalf_of",null,true,"REF",2L),admin);
