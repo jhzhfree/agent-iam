@@ -1,0 +1,9 @@
+{
+  "kind": "ldap",
+  "source": "north",
+  "host": "directory.example.org",
+  "base_dn": "ou=people,dc=example,dc=org",
+  "bind_dn": "uid=iam-reader,ou=services,dc=example,dc=org",
+  "active_attribute": "accountEnabled",
+  "iam": "https://iam.example.org"
+}

@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V3.1 企业目录人员同步](docs/zh-CN/directory-connector.md)
 - [V3.0 管理员多因素认证与会话管理](docs/zh-CN/management-mfa.md)
 - [V2.9 员工浏览器多因素认证](docs/zh-CN/workforce-mfa.md)
 - [V2.8 撤权自动重试与告警](docs/zh-CN/disable-retry.md)

@@ -6,7 +6,7 @@
 
 |参考能力|当前实现|边界与后续工作|
 |---|---|---|
-|统一人员目录|SCIM Users、Groups 子集，多级组织，员工域登录标识映射|每个控制面隔离部署，HR 自动同步及 AD 连接器尚未交付|
+|统一人员目录|SCIM Users、Groups 子集，多级组织，员工域登录标识映射|每个控制面隔离部署，支持[AD 与 LDAP 人员同步](directory-connector.md)，HR 自动调度待接入|
 |应用单点登录|Keycloak 员工域、OIDC 授权码与 PKCE、员工应用入口、按组分配和在线校验|业务系统须注册 OIDC 客户端，尚无通用 SAML 接入向导|
 |多因素与自助服务|员工可进入 Keycloak 账户安全中心，IAM 支持批准时检查 acr|新域默认要求[TOTP](workforce-mfa.md)，已有域、WebAuthn 与联合登录须单独配置和验收|
 |访问治理|组织调整独立复核、任务本人确认、撤销及离岗回收|V2.5 增加[逐人周期复核](workforce-policy.md)，待补职责分离策略及异常登录处置|

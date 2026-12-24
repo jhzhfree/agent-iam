@@ -1,0 +1,10 @@
+{
+  "kind": "ad",
+  "source": "east",
+  "host": "dc01.example.org",
+  "base_dn": "OU=Staff,DC=example,DC=org",
+  "bind_dn": "CN=IAM Reader,OU=Service,DC=example,DC=org",
+  "ldap_ca": "/etc/iam/directory-ca.pem",
+  "iam": "https://iam.example.org",
+  "iam_ca": "/etc/iam/iam-ca.pem"
+}

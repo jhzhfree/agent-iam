@@ -185,6 +185,7 @@ try{
     catch(e){if(e.code!=='ECONNREFUSED'||server.exitCode!==null)throw e;await wait(100)}
   }
   assert.equal(first?.output,'accepted')
+  execFileSync("python3",["-B","tests/directory-sync-lab.py"],{input:admin,stdio:["pipe","inherit","inherit"]})
   const users='scim/v2/Users'
   const owner=await manage(users,'POST',{schemas:['urn:ietf:params:scim:schemas:core:2.0:User'],
     userName:'analyst',externalId:'hr-lab',active:true})
