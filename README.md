@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V2.8 撤权自动重试与告警](docs/zh-CN/disable-retry.md)
 - [V2.7 身份事件与撤权重试](docs/zh-CN/identity-events.md)
 - [V2.6 人员变动与应用联动撤权](docs/zh-CN/lifecycle-access.md)
 - [V2.5 应用认证策略与权限复核](docs/zh-CN/workforce-policy.md)

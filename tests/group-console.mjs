@@ -41,6 +41,7 @@ export async function assignFromConsole(chromium,dir,app,agent,scopes){
     console.log('IAM console created and assigned an application group')
     await page.locator("nav").getByText("Identity events").click()
     await page.locator("#identity-events tbody").getByText("DIRECTORY_LINKED").first().waitFor()
+    assert.match(await page.locator("#disable-summary").innerText(),/Total 0 .*Needs attention 0/)
     console.log("Console identity event timeline passed")
   }finally{
     await browser.close()

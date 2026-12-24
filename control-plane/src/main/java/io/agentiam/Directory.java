@@ -185,6 +185,18 @@ public class Directory {
             .header("X-Failed-Clients",Integer.toString(failed)).body(user(change.row()));
     }
 
+    boolean retryDue(){
+        return Boolean.TRUE.equals(api.tx.execute(status->{
+            var ids=api.db.queryForList("""
+                SELECT id FROM directory_disable WHERE next_attempt<=now()
+                ORDER BY next_attempt,id LIMIT 1 FOR UPDATE SKIP LOCKED
+                """,UUID.class);
+            if(ids.isEmpty())return false;
+            disable(ids.getFirst(),"system:directory-retry",false);
+            return true;
+        }));
+    }
+
     // One job per transaction. A crash after the remote PUT can safely repeat the disable.
     private boolean disable(UUID job,String actor,boolean manual){
         return Boolean.TRUE.equals(api.tx.execute(status->{
@@ -203,7 +215,16 @@ public class Directory {
                 try{api.kc.disable(client);ok=true;}catch(Exception unavailable){ /* retain for retry */ }
             }
             if(ok)api.db.update("DELETE FROM directory_disable WHERE id=?",job);
-            else api.db.update("UPDATE directory_disable SET attempts=attempts+1,last_attempt=now() WHERE id=?",job);
+            else {
+                var updated=api.one("""
+                    UPDATE directory_disable SET attempts=attempts+1,last_attempt=clock_timestamp(),
+                      next_attempt=CASE WHEN attempts<4 THEN clock_timestamp() +
+                        interval '1 minute' * (1 << attempts) END
+                    WHERE id=? RETURNING attempts
+                    """,job);
+                if(updated.get("attempts").equals(5))
+                    api.audit("DIRECTORY_SYNC_ALERT",actor,row.get("owner_id")+":"+job);
+            }
             api.audit(ok?"DIRECTORY_SYNC_COMPLETED":"DIRECTORY_SYNC_FAILED",actor,row.get("owner_id")+":"+job);
             return ok;
         }));
@@ -214,11 +235,21 @@ public class Directory {
         return Map.of("completed",disable(job,admin.getSubject(),true));
     }
 
+    @GetMapping("/directory/pending/summary")
+    Object summary(@RequestParam(required=false) UUID owner){
+        return api.one("""
+            SELECT count(*) AS total,count(*) FILTER (WHERE next_attempt IS NULL) AS alerts,
+                   count(*) FILTER (WHERE next_attempt<=now()) AS due,min(created_at) AS oldest
+            FROM directory_disable WHERE (?::uuid IS NULL OR owner_id=?)
+            """,owner,owner);
+    }
+
     @GetMapping("/directory/pending")
     Object pending(@RequestParam(required=false) UUID owner){
         return api.db.queryForList("""
-            SELECT id,owner_id,attempts,created_at,last_attempt FROM directory_disable
-            WHERE (?::uuid IS NULL OR owner_id=?) ORDER BY created_at,id LIMIT 100
+            SELECT id,owner_id,attempts,created_at,last_attempt,next_attempt,
+                   next_attempt IS NULL AS alert FROM directory_disable
+            WHERE (?::uuid IS NULL OR owner_id=?) ORDER BY alert DESC,created_at,id LIMIT 100
             """,owner,owner);
     }
 

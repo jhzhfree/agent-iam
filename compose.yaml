@@ -44,6 +44,7 @@ services:
   control-plane:
     build: ./control-plane
     environment:
+      DIRECTORY_RETRY_ENABLED: ${DIRECTORY_RETRY_ENABLED:-true}
       DATABASE_URL: jdbc:postgresql://postgres:5432/agentiam
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:?required}
       REDIS_HOST: redis

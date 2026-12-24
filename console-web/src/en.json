@@ -174,9 +174,12 @@
   "reviewDENIED": "Denied",
   "reviewEXPIRED": "Expired",
   "identity": "Identity events",
-  "pendingDisable": "Pending Agent client disables (oldest 100)",
+  "pendingDisable": "Pending Agent client disables (alerts first, up to 100)",
   "attempts": "Attempts",
   "retryDisable": "Retry disable",
   "newer": "Newer",
-  "older": "Older"
+  "older": "Older",
+  "queueTotals": "Total {total} · Due {due} · Needs attention {alerts}",
+  "manualRequired": "Automatic retries paused. Review required.",
+  "nextRetry": "Next retry"
 }

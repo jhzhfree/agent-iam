@@ -174,9 +174,12 @@
   "reviewDENIED": "已撤销",
   "reviewEXPIRED": "已过期",
   "identity": "身份事件",
-  "pendingDisable": "待停用的 Agent 客户端（最早 100 项）",
+  "pendingDisable": "待停用的 Agent 客户端（告警优先，最多 100 项）",
   "attempts": "尝试次数",
   "retryDisable": "重试停用",
   "newer": "较新事件",
-  "older": "更早事件"
+  "older": "更早事件",
+  "queueTotals": "共 {total} 项 · 已到期 {due} 项 · 需人工处理 {alerts} 项",
+  "manualRequired": "自动重试已暂停，需人工处理",
+  "nextRetry": "下次重试时间"
 }

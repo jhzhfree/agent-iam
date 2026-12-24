@@ -29,7 +29,7 @@ class DirectoryTest {
             try{
                 db.execute("SET search_path TO "+schema);
                 var migrations=new ResourceDatabasePopulator();
-                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps","V10__workforce_policy","V11__delegated_access","V12__identity_events"))
+                for(String name:List.of("V1__initial","V2__gateway_access","V3__application_groups","V4__directory_users","V5__directory_groups","V6__organization","V7__execution","V8__workforce","V9__workforce_apps","V10__workforce_policy","V11__delegated_access","V12__identity_events","V13__disable_retry"))
                     migrations.addScript(new ClassPathResource("db/migration/"+name+".sql"));
                 migrations.execute(source);
                 var settings=new Settings();
@@ -97,13 +97,41 @@ class DirectoryTest {
                 assertEquals(1,failures.size());
                 long cursor=Long.parseLong((String)((Map<?,?>)failures.getFirst()).get("id"));
                 assertTrue(((List<?>)directory.events(owner,cursor,"DIRECTORY_SYNC_FAILED")).isEmpty());
+                // Verify backoff, concurrent polling and manual recovery.
+                assertFalse(directory.retryDue());
+                doThrow(new IllegalStateException()).when(kc).disable("client");
+                try(var otherSource=new SingleConnectionDataSource(System.getenv("IAM_TEST_JDBC"),true)){
+                    var otherDb=new JdbcTemplate(otherSource);
+                    otherDb.execute("SET search_path TO "+schema);
+                    var otherTx=new TransactionTemplate(new DataSourceTransactionManager(otherSource));
+                    var worker=new Directory(new Api(otherDb,settings,null,otherTx,kc,null));
+                    db.update("UPDATE directory_disable SET next_attempt=now()");
+                    api.tx.executeWithoutResult(status->{
+                        db.queryForList("SELECT id FROM directory_disable FOR UPDATE");
+                        assertFalse(worker.retryDue());
+                    });
+                    for(int attempt=2;attempt<=5;attempt++){
+                        db.update("UPDATE directory_disable SET next_attempt=now()");
+                        assertTrue(worker.retryDue());
+                        assertFalse(directory.retryDue());
+                        assertEquals(attempt,db.queryForObject("SELECT attempts FROM directory_disable",Integer.class));
+                    }
+                }
+                assertTrue((Boolean)((Map<?,?>)((List<?>)directory.pending(owner)).getFirst()).get("alert"));
+                assertEquals(1,((List<?>)directory.events(owner,null,"DIRECTORY_SYNC_ALERT")).size());
+                assertEquals(1L,((Map<?,?>)directory.summary(owner)).get("alerts"));
+                doNothing().when(kc).disable("client");
                 assertEquals(Map.of("completed",true),directory.retry(job,admin));
                 assertTrue(((List<?>)directory.pending(null)).isEmpty());
                 assertEquals(409,assertThrows(ResponseStatusException.class,()->directory.retry(job,admin)).getStatusCode().value());
-                verify(kc,times(2)).disable("client");
+                verify(kc,times(6)).disable("client");
                 assertEquals(1,((List<?>)directory.events(owner,null,"DIRECTORY_SYNC_COMPLETED")).size());
                 assertEquals("OK",directory.patch(owner,off,active(false),admin).getHeaders().getFirst("X-Keycloak-Sync"));
-                verify(kc,times(3)).disable("client");
+                verify(kc,times(7)).disable("client");
+                db.update("INSERT INTO directory_disable(owner_id,client,next_attempt) VALUES (?,'client',now())",owner);
+                new DisableWorker(directory).poll();
+                verify(kc,times(8)).disable("client");
+                assertEquals(0L,((Map<?,?>)directory.summary(null)).get("total"));
                 directory.patch(owner,off,active(true),admin);
                 assertThrows(ResponseStatusException.class,()->api.grant(agent,app,"DPOP"));
                 assertThrows(ResponseStatusException.class,()->directory.link(owner,agent,app,link,admin));
