@@ -99,13 +99,13 @@ import java.util.*;
     String scope=str(m,"gateway_scope");
     var policy=one("SELECT require_dpop,revision FROM gateway_access WHERE app_id=? AND scope=? AND enabled",app,scope);
     if(!GatewayAccess.permits(scope,effective,method,Boolean.TRUE.equals(policy.get("require_dpop"))))throw denied();
-    audit("GATEWAY_AUTHORIZED",agent.toString(),app+":"+scope);
     var reply=new HashMap<String,Object>(Map.of("active",true,"agent_id",agent,"app_id",app,"local_subject",g.get("local_subject"),
         "gateway_scope",scope,"revision",policy.get("revision"),"auth_method",method,
         "binding_epoch",epoch,"credential_id",credential));
     if(g.get("group_id")!=null)reply.put("assignment_version",
         g.get("group_id")+":"+g.get("assignment_revision")+":"+g.get("group_revision"));
     else if(g.get("owner_id")!=null)reply.put("assignment_version","directory:"+g.get("assignment_revision"));
+    Execution.check(this,agent,app,scope,m,g,reply);
     return reply;
    }
    audit("AUTHENTICATED",agent.toString(),app.toString());return Map.of("active",true,"agent_id",agent,"local_subject",g.get("local_subject"),"scopes",new TreeSet<>(effective),"auth_method",method,"credential_id",credential);

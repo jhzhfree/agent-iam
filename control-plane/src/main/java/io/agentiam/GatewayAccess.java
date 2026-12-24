@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1/admin")
 public class GatewayAccess {
     private final Api api;
-    private static final Pattern ROUTE = Pattern.compile("proxy:(llm|mcp|agent):[a-z][a-z0-9_-]{0,62}");
+    private static final Pattern ROUTE = Pattern.compile("proxy:(llm|mcp|agent|api):[a-z][a-z0-9_-]{0,62}");
 
     GatewayAccess(Api api) { this.api = api; }
 

@@ -32,12 +32,13 @@ const akb=process.env.LAB_AKB_DIR
 if(akb)assert.ok(process.env.LAB_OCTOP)
 const passagePolicy=enabled=>manage('applications/'+app.id+'/gateway-access/proxy:mcp:passages','PUT',{enabled,require_dpop:true})
 const policy=enabled=>manage('applications/'+app.id+'/gateway-access/'+scope,'PUT',{enabled,require_dpop:true})
-const allScopes=scope+' proxy:mcp:ticket proxy:agent:research'+(akb?' proxy:mcp:passages':'')
+const allScopes=scope+' proxy:api:orders proxy:mcp:ticket proxy:agent:research'+(akb?' proxy:mcp:passages':'')
 await manage('agents/'+agent.id+'/bindings/'+app.id,'PUT',{local_subject:'analyst',scopes:allScopes})
 await manage('applications/'+app.id+'/gateway-access/proxy:mcp:ticket','PUT',{enabled:true,require_dpop:true})
 if(akb)await passagePolicy(true)
 await manage('applications/'+app.id+'/gateway-access/proxy:agent:research','PUT',{enabled:true,require_dpop:true})
 await policy(true)
+await manage('applications/'+app.id+'/gateway-access/proxy:api:orders','PUT',{enabled:true,require_dpop:true})
 const invite=await manage('enrollments','POST',{agent_id:agent.id,app_id:app.id})
 const keys=generateKeys()
 const identity=await enroll(base,invite.enrollment_code,keys,'http://localhost:8080/realms/agents',true)
@@ -53,7 +54,7 @@ const bound=proof(keys.dpop,'POST',resource,token)
 async function verify(value){
   const result=await fetch(base+'/api/v1/verify',{method:'POST',redirect:'error',
     headers:{'X-App-Id':app.id,'X-App-Secret':app.verifier_secret,'Content-Type':'application/json'},
-    body:JSON.stringify({method:'POST',uri:resource,scheme:'DPoP',token,proof:value,gateway_scope:scope})})
+    body:JSON.stringify({method:'POST',uri:resource,scheme:'DPoP',token,proof:value,gateway_scope:scope,execution_mode:'autonomous',execution_id:'proof',mandatory:false})})
   await result.arrayBuffer()
   return result.status
 }
@@ -94,14 +95,25 @@ const ticket=load('eac-registry').routes[0]
 ticket.eac.agent_id=agent.id
 routes.routes.push(ticket)
 let writes=0, savedKey
-let calls=0
+let calls=0,orderCalls=0
 const fixture=createServer(async(req,res)=>{
+  if(req.url==='/orders' && req.headers.authorization!=='Bearer '+upstreamKey){
+    res.writeHead(403);return res.end()
+  }
   const tool=req.url.startsWith('/v1/')
   const expected=req.url==='/agent'?researchKey:req.url==='/review'?reviewKey:upstreamKey
   assert.ok(req.headers.authorization===(tool?'DPoP ':'Bearer ')+expected)
   assert.ok(Boolean(req.headers.dpop)===tool && !req.headers['x-app-secret'])
   let raw=''
   for await (const part of req) raw+=part
+  if(req.url==='/orders'){
+    assert.equal(req.headers['x-execution-mode'],'on_behalf_of')
+    assert.equal(req.headers['x-agent-id'],agent.id)
+    assert.match(req.headers['x-on-behalf-of'],/^[a-f0-9-]{36}$/)
+    assert.deepEqual(JSON.parse(raw),{state:'new'})
+    orderCalls++
+    return res.end(JSON.stringify({output:'ready'}))
+  }
   if(req.url==='/v1/call/desk/submit'){
     assert.equal(req.method,'POST')
     assert.deepEqual(JSON.parse(raw),{title:'maintenance'})
@@ -138,6 +150,9 @@ routes.routes[0].endpoint='http://127.0.0.1:'+fixture.address().port+'/llm'
 research.endpoint='http://127.0.0.1:'+fixture.address().port+'/agent'
 research.then[0].endpoint='http://127.0.0.1:'+fixture.address().port+'/review'
 ticket.endpoint=liveEAC || 'http://127.0.0.1:'+fixture.address().port
+routes.routes.push({kind:'api',alias:'orders',execution_mode:'on_behalf_of',endpoint:'http://127.0.0.1:'+fixture.address().port+'/orders',
+  target:'order-summary',version:'1',resource:'orders',action:'read',token_env:'SEC_UPSTREAM_LAB'})
+analyst.tools.push({tool_id:'proxy:api:orders',tool_version:'1',resource:'orders',action:'read',environment:'test',arguments:{state:['new']}})
 const tlsDir=dir+'/tls/'
 const tls={ca:readFileSync(tlsDir+'ca.crt'),cert:readFileSync(tlsDir+'analyst.crt'),key:readFileSync(tlsDir+'analyst.key')}
 const env={PATH:process.env.PATH,AIGW_DATABASE_URL:process.env.AIGW_DATABASE_URL,
@@ -163,7 +178,7 @@ writeFileSync(env.SEC_REGISTRY,JSON.stringify(routes))
 execFileSync(dir+'/guardrails',['migrate'],{env})
 const server=spawn(dir+'/guardrails',[],{env,stdio:'inherit'})
 try{
-  const invoke=()=>invokeProxy(client,tls,{tool_id:'chat',execution_id:randomUUID(),text:'test input'})
+  const invoke=()=>invokeProxy(client,tls,{execution_mode:'autonomous',tool_id:'chat',execution_id:randomUUID(),text:'test input'})
   let first
   for(let i=0;i<40;i++){
     try{first=await invoke();break}
@@ -200,7 +215,7 @@ try{
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await policy(true)
   assert.equal((await invoke()).output,'accepted')
-  const job={tool_id:'ticket',execution_id:randomUUID(),arguments:{title:'maintenance'}}
+  const job={execution_mode:'autonomous',tool_id:'ticket',execution_id:randomUUID(),arguments:{title:'maintenance'}}
   // Optional Octop lab executes each step in a separate Python process.
   const octop=process.env.LAB_OCTOP
   const password=randomBytes(24).toString('hex')
@@ -211,13 +226,16 @@ try{
     const {stdout:out}=await promisify(execFile)(octop+'/.venv/bin/python',['-c',`
 import asyncio,sys
 from langchain_core.runnables.config import set_config_context
-from main import maintenance_ticket,akb_passages
+from main import maintenance_ticket,akb_passages,business_operation
 with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"maintenance-1"}}) as ctx:
     task=akb_passages(sys.argv[2]) if sys.argv[1]=='search' else maintenance_ticket(sys.argv[1],sys.argv[2])
+    if sys.argv[1] in ('prepare','run'):
+        task.close()
+        task=business_operation('orders',{'state':'new'},sys.argv[1])
     result=ctx.run(asyncio.run,task)
     print(result)
 `,action,id],{cwd:octop+'/plugins/governed-operations',encoding:'utf8',env:{
-        PATH:process.env.PATH,OPS_AGENT:'lab',OPS_USER:'7',OPS_IDENTITY:identityFile,
+        PATH:process.env.PATH,OPS_AGENT:'lab',OPS_TICKET_MODE:'autonomous',OPS_BUSINESS_ROUTES:'{"orders":"on_behalf_of"}',OPS_USER:'7',OPS_IDENTITY:identityFile,
         OPS_PASSWORD:password,OPS_SDK:process.cwd()+'/sdk/typescript/src',OPS_DEV:'true',
         OPS_CA:tlsDir+'ca.crt',OPS_CERT:tlsDir+'analyst.crt',OPS_KEY:tlsDir+'analyst.key'}})
     if(action==='search' && ['BLOCK','UNAVAILABLE'].includes(out.trim()))return out.trim()
@@ -251,7 +269,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   const lost=octop?await step('resume',approval.approval_id):await invokeProxy(client,tls,{...job,approval_id:approval.approval_id})
   assert.equal(lost.business_status,'UNKNOWN')
   if(!liveEAC && !octop)assert.equal(lost.decision_id,savedKey)
-  const check=()=>invokeProxy(client,tls,{tool_id:'ticket',execution_id:job.execution_id,operation:'status'})
+  const check=()=>invokeProxy(client,tls,{execution_mode:'autonomous',tool_id:'ticket',execution_id:job.execution_id,operation:'status'})
   assert.equal((octop?await step('status'):await check()).business_status,'SUCCESS')
   if(octop){
     assert.equal(lost.execution_id,job.execution_id)
@@ -277,7 +295,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
         console.log('Reviewer audit reason filter passed')
       }
       const task=async()=>{
-        const input={tool_id:'research',execution_id:randomUUID(),text:'review maintenance'}
+        const input={execution_mode:'autonomous',tool_id:'research',execution_id:randomUUID(),text:'review maintenance'}
         const pending=await invokeProxy(client,tls,input)
         assert.equal(pending.decision,'APPROVAL')
         await approve(pending)
@@ -337,7 +355,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
       await other.getByRole('button',{name:'发布',exact:true}).click()
       await other.getByText('回滚至 65536').waitFor()
       assert.equal((await invoke()).reason,'ROUTE_INPUT_LIMIT')
-      const inspect=text=>invokeProxy(client,tls,{tool_id:'chat',execution_id:randomUUID(),text})
+      const inspect=text=>invokeProxy(client,tls,{execution_mode:'autonomous',tool_id:'chat',execution_id:randomUUID(),text})
       assert.equal((await inspect('TEST')).reason,'ROUTE_TERM')
       assert.equal((await inspect('xyz')).reason,'INJECTION')
       assert.equal(calls,2)
@@ -411,6 +429,38 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   assert.equal(await reconcile(),'MATCH')
   console.log('SCIM Groups membership gate, rollback, reconciliation and revision checks passed')
   const reviewer=await login(chromium,dir,'reviewer')
+  const catalog=await new Promise((resolve,reject)=>{
+    request(resource+'/routes',{...tls,agent:false},res=>{
+      let body=''
+      res.on('data',c=>body+=c)
+      res.on('end',()=>resolve(JSON.parse(body)))
+    }).on('error',reject).end()
+  })
+  const order=catalog.find(r=>r.alias==='orders')
+  assert.equal(order.execution_mode,'on_behalf_of')
+  const task=octop?await step('prepare'):{execution_mode:'on_behalf_of',execution_id:randomUUID(),tool_id:'orders'}
+  const run=opts=>invokeProxy(client,tls,{...task,arguments:{state:'new'},...opts})
+  await assert.rejects(run({execution_mode:'autonomous'}),/Proxy HTTP 403/)
+  await assert.rejects(run(),/Proxy HTTP 403/)
+  const registration=await manage('execution/scopes','POST',{agent_id:agent.id,app_id:app.id,scope:order.scope,
+    execution_mode:order.execution_mode,route_hash:order.route_hash})
+  const attest=token=>fetch(base+'/api/v1/admin/execution/scopes/'+registration.id+'/attest',{method:'POST',
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+    body:JSON.stringify({proxy_allowed:true,direct_denied:true,policy_blocked:true,evidence:'lab-orders',hours:1})})
+  assert.equal((await fetch('http://127.0.0.1:'+fixture.address().port+'/orders',{method:'POST'})).status,403)
+  assert.equal((await attest(admin)).status,401)
+  assert.equal((await attest(reviewer)).status,200)
+  await assert.rejects(run(),/Proxy HTTP 403/)
+  const delegation=await manage('execution/scopes/'+registration.id+'/delegations','POST',{
+    owner_id:owner.id,execution_id:task.execution_id,minutes:10,mandate:'lab-request'})
+  await assert.rejects(run({execution_id:randomUUID()}),/Proxy HTTP 403/)
+  assert.equal((await run({arguments:{state:'other'}})).decision,'BLOCK')
+  if(octop)assert.equal((await step('run')).untrusted_output,'ready')
+  else assert.equal((await run()).output,'ready')
+  await manage('execution/delegations/'+delegation.id,'DELETE')
+  await assert.rejects(run(),/Proxy HTTP 403/)
+  assert.equal(orderCalls,1)
+  console.log('Task delegation, independent evidence, API boundary, direct denial and revocation passed')
   const org='directory/organization'
   const unit=name=>manage(departments,'POST',{schemas:['urn:ietf:params:scim:schemas:core:2.0:Group'],
     externalId:name,displayName:name,members:[]})
@@ -469,7 +519,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   const replacement=generateKeys()
   const fresh=await enroll(base,newCode.enrollment_code,replacement,'http://localhost:8080/realms/agents',true)
   const renewed=new AgentClient(fresh,replacement,true)
-  const useNew=()=>invokeProxy(renewed,tls,{tool_id:'chat',execution_id:randomUUID(),text:'test input'})
+  const useNew=()=>invokeProxy(renewed,tls,{execution_mode:'autonomous',tool_id:'chat',execution_id:randomUUID(),text:'test input'})
   assert.equal((await useNew()).output,'accepted')
   console.log('SCIM deactivation, stale update rejection and explicit re-enrollment passed')
   const revoked=await manage('agents/'+agent.id+'/revoke-credentials','POST')

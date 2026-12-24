@@ -60,9 +60,9 @@ for i in {1..30}; do docker exec "$pg" pg_isready -U postgres >/dev/null && brea
 ) >"$LAB_DIR/iam.log" 2>&1 &
 iam_pid=$!
 for path in localhost:8080/realms/agents/.well-known/openid-configuration localhost:8081/health; do
-  for i in {1..90}; do
+  for i in {1..240}; do
     if curl --noproxy '*' -fs --max-time 3 "http://$path" >/dev/null; then break; fi
-    if [[ $i == 90 ]]; then echo "Not ready: $path"; exit 1; fi
+    if [[ $i == 240 ]]; then echo "Not ready: $path"; exit 1; fi
     sleep 1
   done
 done

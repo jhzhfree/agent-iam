@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Protection from "./Protection.vue"
 import Organization from "./Organization.vue"
 import DirectoryLinks from './DirectoryLinks.vue'
 import ApplicationGroups from './ApplicationGroups.vue'
@@ -59,7 +60,7 @@ function edit(row: Policy) {
         </select>
       </label>
       <label>{{ t('routeScope') }}
-        <input required pattern="proxy:(llm|mcp|agent):[a-z][a-z0-9_\-]{0,62}" v-model="scope" placeholder="proxy:mcp:search">
+        <input required pattern="proxy:(llm|mcp|agent|api):[a-z][a-z0-9_\-]{0,62}" v-model="scope" placeholder="proxy:mcp:search">
       </label>
       <label>{{ t('mode') }}
         <select v-model="proof"><option :value="true">DPoP</option><option :value="false">DPoP / API Key</option></select>
@@ -86,5 +87,6 @@ function edit(row: Policy) {
   </section>
   <ApplicationGroups v-if="app" :key="app" :app="app" :api="api" />
   <DirectoryLinks v-if="app" :key="'directory-'+app" :app="app" :api="api" />
+  <Protection v-if="app" :key="'protection-'+app" :app="app" :api="api" />
   <Organization :api="api" />
 </template>

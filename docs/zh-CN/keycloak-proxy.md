@@ -31,7 +31,7 @@
 
 ```ts
 const result = await invokeProxy(client, {cert, key, ca}, {
-  tool_id: 'chat', execution_id: crypto.randomUUID(), text: '总结公开资料'
+  execution_mode: 'autonomous', tool_id: 'chat', execution_id: crypto.randomUUID(), text: '总结公开资料'
 })
 if (result.decision === 'ALLOW') console.log(result.output)
 ```
@@ -46,7 +46,7 @@ APPROVAL 时保存原始调用，批准后使用相同执行号、原参数及 a
 
 ```ts
 const result = await invokeProxy(client, tls, {
-  tool_id: 'ticket', execution_id: savedExecution, operation: 'status'
+  execution_mode: 'autonomous', tool_id: 'ticket', execution_id: savedExecution, operation: 'status'
 })
 if (result.decision === 'RECEIPT' && result.business_status === 'SUCCESS') {
   await markCompleted(savedExecution, result.invocation_id)

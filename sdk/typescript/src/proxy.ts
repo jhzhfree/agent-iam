@@ -3,6 +3,7 @@ import {AgentClient, proof} from './index.ts'
 
 export type ProxyCertificate = { cert: Buffer; key: Buffer; ca: Buffer }
 export type Invocation = {
+  execution_mode: "autonomous" | "on_behalf_of"
   tool_id: string
   execution_id: string
 } & (
@@ -45,6 +46,7 @@ export async function invokeProxy(client:AgentClient, tls:ProxyCertificate, call
   const url = new URL(client.identity.resource)
   if(url.protocol!=='https:' || url.username || url.password || url.search || url.hash ||
     url.pathname!=='/api/v1/security/proxy') throw Error('Invalid proxy audience')
+  if(!["autonomous","on_behalf_of"].includes(call.execution_mode)) throw Error("Invalid execution mode")
   const body=Buffer.from(JSON.stringify(call))
   if(body.length>65536) throw Error('Proxy request too large')
   const token=await client.token()

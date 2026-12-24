@@ -5,7 +5,7 @@ import {invokeProxy,parseBusinessReceipt} from '../src/proxy.ts'
 
 const keys=generateKeys()
 const tls={ca:Buffer.alloc(0),key:Buffer.alloc(0),cert:Buffer.alloc(0)}
-const call={tool_id:'chat',execution_id:'fixture',text:'hello'}
+const call={execution_mode:'autonomous' as const,tool_id:'chat',execution_id:'fixture',text:'hello'}
 const client=(resource:string)=>new AgentClient({
   agent_id:'bot',client_id:'test',issuer:'https://issuer.invalid',resource,scopes:'proxy:llm:chat'
 },keys,true)

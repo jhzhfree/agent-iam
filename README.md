@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [执行模式、业务委托和防护登记](docs/zh-CN/execution.md)
 - [V2.2 组织层级与双人复核](docs/zh-CN/organization.md)
 - [V2.1 目录组、调岗与成员对账](docs/zh-CN/directory-groups.md)
 - [V2.0 人员目录、跨应用撤权与复职](docs/zh-CN/directory-lifecycle.md)

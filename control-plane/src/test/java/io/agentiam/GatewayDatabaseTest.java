@@ -30,7 +30,8 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V3__application_groups.sql"),
                     new ClassPathResource("db/migration/V4__directory_users.sql"),
                     new ClassPathResource("db/migration/V5__directory_groups.sql"),
-                    new ClassPathResource("db/migration/V6__organization.sql")).execute(source);
+                    new ClassPathResource("db/migration/V6__organization.sql"),
+                    new ClassPathResource("db/migration/V7__execution.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -46,7 +47,7 @@ class GatewayDatabaseTest {
                 db.update("INSERT INTO application(id,name,resource,mode,verifier_hash) VALUES (?,'proxy',?,'BOTH',?)",app,audience,api.digest(secret));
                 api.bind(agent,app,Map.of("local_subject","alice","scopes",scope),admin);
                 var issue=Map.<String,Object>of("agent_id",agent.toString(),"app_id",app.toString(),"scopes",scope);
-                var request=new HashMap<String,Object>(Map.of("method","POST","uri",audience,"gateway_scope",scope,"scheme","Bearer"));
+                var request=new HashMap<String,Object>(Map.of("method","POST","uri",audience,"gateway_scope",scope,"scheme","Bearer","execution_mode","autonomous","execution_id","fixture","route_hash","a".repeat(64),"mandatory",false));
                 Runnable rotate=()->request.put("token",((Map<?,?>)api.createKey(issue,admin)).get("api_key"));
                 rotate.run();
                 Runnable denied=()->assertThrows(ResponseStatusException.class,()->api.verify(app,secret,request));
@@ -57,6 +58,15 @@ class GatewayDatabaseTest {
                 var result=(Map<?,?>)api.verify(app,secret,request);
                 assertEquals(2L,result.get("revision"));
                 assertEquals(scope,result.get("gateway_scope"));
+                assertEquals("autonomous",result.get("execution_mode"));
+                request.remove("execution_mode");
+                denied.run();
+                request.put("execution_mode","on_behalf_of");
+                denied.run();
+                request.put("execution_mode","autonomous");
+                request.put("mandatory",true);
+                denied.run();
+                request.put("mandatory",false);
                 controller.set(app,scope,new GatewayAccess.Policy(false,false),admin);
                 denied.run();
                 controller.set(app,scope,new GatewayAccess.Policy(true,false),admin);
@@ -106,6 +116,26 @@ class GatewayDatabaseTest {
                 rotate.run();
                 api.verify(app,secret,request);
                 assertEquals(2,db.queryForObject("SELECT count(*) FROM audit_event WHERE event_type='GROUP_ASSIGNED'",Integer.class));
+                var protection=new Execution(api);
+                var reviewer=Jwt.withTokenValue("review").header("alg","RS256").subject("independent").build();
+                var registration=(Map<?,?>)protection.register(new Execution.Scope(agent,app,scope,"autonomous","a".repeat(64)),admin);
+                UUID id=(UUID)registration.get("id");
+                var reply=new HashMap<String,Object>();
+                reply.put("auth_method","DPOP");
+                Runnable check=()->Execution.check(api,agent,app,scope,request,api.grant(agent,app,"DPOP"),reply);
+                assertThrows(ResponseStatusException.class,check::run);
+                var evidence=new Execution.Evidence(true,true,true,"SEC-123",1);
+                assertThrows(ResponseStatusException.class,()->protection.attest(id,evidence,admin));
+                assertThrows(ResponseStatusException.class,()->protection.attest(id,new Execution.Evidence(true,false,true,"SEC-123",1),reviewer));
+                protection.attest(id,evidence,reviewer);
+                check.run();
+                assertEquals(id,reply.get("protection_id"));
+                denied.run(); // API keys cannot bypass a registered scope.
+                request.put("route_hash","b".repeat(64));
+                assertThrows(ResponseStatusException.class,check::run);
+                request.put("route_hash","a".repeat(64));
+                db.update("UPDATE protection_scope SET valid_until=now()-interval '1 second'");
+                assertThrows(ResponseStatusException.class,check::run);
                 db.update("INSERT INTO enrollment(id,agent_id,app_id,code_hash,binding_epoch,expires_at,status,kc_id) VALUES(?,?,?,'fixture',?,now(),'ACTIVE','client')",UUID.randomUUID(),agent,app,UUID.randomUUID());
                 doThrow(new IllegalStateException()).when(kc).disable("client");
                 var revoke=(Map<?,?>)controller.revoke(agent,admin);
