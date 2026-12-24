@@ -460,6 +460,12 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   assert.equal(await statusOfOrder(),"PENDING")
   assert.equal((await attest(reviewer)).status,200)
   assert.equal(await statusOfOrder(),"VERIFIED")
+  const inventory=JSON.parse(execFileSync('python3',['-c',
+    'import json,sys,asset_sync; print(json.dumps(asset_sync.compare(*json.load(sys.stdin))))'],
+    {cwd:new URL('../connectors/',import.meta.url),
+     input:JSON.stringify([{app:app.id,agent:agent.id},catalog,(await manage(coverage,'GET')).items])}))
+  assert.deepEqual(inventory.rows.find(row=>row.scope===order.scope).issues,[])
+  assert.ok(inventory.rows.some(row=>row.issues.includes('UNMANAGED')))
   console.log("Mandatory inventory compared against live API registration and review")
   await assert.rejects(run(),/Proxy HTTP 403/)
   const alice=await login(chromium,dir,'alice')

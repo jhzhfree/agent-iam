@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V3.7 企业 AI 资产核对与批量纳管](docs/zh-CN/asset-sync.md)
 - [V3.6 强制防护清单与证据覆盖率](docs/zh-CN/coverage.md)
 - [V3.5 身份源权限关联与设计核对](docs/zh-CN/source-relations.md)
 - [V3.4 身份源运行管理](docs/zh-CN/source-console.md)
