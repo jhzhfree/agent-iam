@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -119,9 +119,18 @@ class GatewayDatabaseTest {
                 api.verify(app,secret,request);
                 assertEquals(2,db.queryForObject("SELECT count(*) FROM audit_event WHERE event_type='GROUP_ASSIGNED'",Integer.class));
                 var protection=new Execution(api);
+                var coverage=new Coverage(api);
+                var expected=new Coverage.Entry(agent,scope,"autonomous","a".repeat(64),false,"ORDERS-1",0L);
+                assertEquals(0L,coverage.report(app).get("required"));
+                coverage.save(app,expected,admin);
+                assertThrows(ResponseStatusException.class,()->coverage.save(app,expected,admin));
+                java.util.function.Supplier<Object> finding=()->((Map<?,?>)((List<?>)coverage.report(app).get("items")).getFirst()).get("finding");
+                assertEquals("MISSING",finding.get());
+                denied.run();
                 var reviewer=Jwt.withTokenValue("review").header("alg","RS256").subject("independent").build();
                 var registration=(Map<?,?>)protection.register(new Execution.Scope(agent,app,scope,"autonomous","a".repeat(64),null),admin);
                 UUID id=(UUID)registration.get("id");
+                assertEquals("PENDING",finding.get());
                 var reply=new HashMap<String,Object>();
                 reply.put("auth_method","DPOP");
                 Runnable check=()->Execution.check(api,agent,app,scope,request,api.grant(agent,app,"DPOP"),reply);
@@ -130,6 +139,7 @@ class GatewayDatabaseTest {
                 assertThrows(ResponseStatusException.class,()->protection.attest(id,evidence,admin));
                 assertThrows(ResponseStatusException.class,()->protection.attest(id,new Execution.Evidence(true,false,true,"SEC-123",1),reviewer));
                 protection.attest(id,evidence,reviewer);
+                assertEquals(1L,coverage.report(app).get("verified"));
                 check.run();
                 assertEquals(id,reply.get("protection_id"));
                 denied.run(); // API keys cannot bypass a registered scope.
@@ -137,7 +147,24 @@ class GatewayDatabaseTest {
                 assertThrows(ResponseStatusException.class,check::run);
                 request.put("route_hash","a".repeat(64));
                 db.update("UPDATE protection_scope SET valid_until=now()-interval '1 second'");
+                assertEquals("EXPIRED",finding.get());
+                coverage.save(app,new Coverage.Entry(agent,scope,"autonomous","b".repeat(64),false,"REF",1L),admin);
+                assertEquals("HASH",finding.get());
+                coverage.save(app,new Coverage.Entry(agent,scope,"on_behalf_of",null,true,"REF",2L),admin);
+                assertEquals("BYPASS",finding.get());
                 assertThrows(ResponseStatusException.class,check::run);
+                coverage.save(app,new Coverage.Entry(agent,scope,"on_behalf_of","a".repeat(64),false,"REF",3L),admin);
+                assertEquals("MODE",finding.get());
+                coverage.save(app,new Coverage.Entry(agent,scope,"autonomous",null,false,"REF",4L),admin);
+                assertEquals("UNKNOWN_HASH",finding.get());
+                coverage.save(app,new Coverage.Entry(agent,scope,"autonomous","a".repeat(64),false,"REF",5L),admin);
+                assertEquals("EXPIRED",finding.get());
+                db.update("UPDATE protection_scope SET valid_until=now()+interval '1 hour'");
+                check.run();
+                coverage.save(app,new Coverage.Entry(agent,scope,"autonomous","a".repeat(64),true,"REF",6L),admin);
+                assertThrows(ResponseStatusException.class,check::run);
+                coverage.save(app,new Coverage.Entry(agent,scope,"autonomous","a".repeat(64),false,"REF",7L),admin);
+                assertEquals("EXPIRED",finding.get());
                 db.update("INSERT INTO enrollment(id,agent_id,app_id,code_hash,binding_epoch,expires_at,status,kc_id) VALUES(?,?,?,'fixture',?,now(),'ACTIVE','client')",UUID.randomUUID(),agent,app,UUID.randomUUID());
                 doThrow(new IllegalStateException()).when(kc).disable("client");
                 var revoke=(Map<?,?>)controller.revoke(agent,admin);

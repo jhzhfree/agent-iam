@@ -101,13 +101,14 @@ public class Execution {
         String mode=Api.str(request,"execution_mode"),execution=reference(Api.str(request,"execution_id"));
         if(!mode(mode)||!(request.get("mandatory") instanceof Boolean required))throw Api.denied();
         var rows=api.db.queryForList("""
-            SELECT *,valid_until>now() AS current_evidence FROM protection_scope
+            SELECT *,valid_until>statement_timestamp() AS current_evidence FROM route_coverage
             WHERE agent_id=? AND app_id=? AND scope=?
             """,agent,app,scope);
         reply.put("execution_mode",mode);
         if(required||USER.equals(mode)||scope.startsWith("proxy:api:")||!rows.isEmpty()){
             if(rows.isEmpty()||!"DPOP".equals(reply.get("auth_method")))throw Api.denied();
             var s=rows.getFirst();
+            if(Boolean.TRUE.equals(s.get("required"))&&!"VERIFIED".equals(s.get("finding")))throw Api.denied();
             if(!Boolean.TRUE.equals(s.get("current_evidence"))||!mode.equals(s.get("execution_mode"))
                 ||!s.get("route_hash").equals(request.get("route_hash")))throw Api.denied();
             reply.put("protection_id",s.get("id"));

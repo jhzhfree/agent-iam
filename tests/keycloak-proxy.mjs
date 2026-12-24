@@ -443,6 +443,13 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   const run=opts=>invokeProxy(client,tls,{...task,arguments:{state:'new'},...opts})
   await assert.rejects(run({execution_mode:'autonomous'}),/Proxy HTTP 403/)
   await assert.rejects(run(),/Proxy HTTP 403/)
+  const coverage='applications/'+app.id+'/coverage'
+  const baseline={agent_id:agent.id,scope:order.scope,execution_mode:order.execution_mode,
+    route_hash:order.route_hash,reference:'LAB-002',revision:0,bypass_risk:false}
+  const statusOfOrder=async()=> (await manage(coverage,'GET')).items.find(r=>r.scope===order.scope).finding
+  await manage(coverage,'PUT',baseline)
+  assert.equal(await statusOfOrder(),'MISSING')
+  await assert.rejects(manage(coverage,'PUT',baseline),/returned 409/)
   const registration=await manage('execution/scopes','POST',{agent_id:agent.id,app_id:app.id,scope:order.scope,
     execution_mode:order.execution_mode,route_hash:order.route_hash})
   const attest=(token,id=registration.id)=>fetch(base+'/api/v1/admin/execution/scopes/'+id+'/attest',{method:'POST',
@@ -450,7 +457,10 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
     body:JSON.stringify({proxy_allowed:true,direct_denied:true,policy_blocked:true,evidence:'lab-orders',hours:1})})
   assert.equal((await fetch('http://127.0.0.1:'+fixture.address().port+'/orders',{method:'POST'})).status,403)
   assert.equal((await attest(admin)).status,401)
+  assert.equal(await statusOfOrder(),"PENDING")
   assert.equal((await attest(reviewer)).status,200)
+  assert.equal(await statusOfOrder(),"VERIFIED")
+  console.log("Mandatory inventory compared against live API registration and review")
   await assert.rejects(run(),/Proxy HTTP 403/)
   const alice=await login(chromium,dir,'alice')
   const bob=await login(chromium,dir,'bob')
