@@ -83,5 +83,17 @@
   "confirmRevoke": "Revoke all IAM credentials for this agent across applications?",
   "revokedAll": "Local credentials revoked. Handle external sessions separately.",
   "lease": "Set expiry",
-  "enterLease": "Enter a future timestamp with timezone, e.g. 2030-01-01T00:00:00Z"
+  "enterLease": "Enter a future timestamp with timezone, e.g. 2030-01-01T00:00:00Z",
+  "accessGroups": "Application access groups",
+  "groupHelp": "One group per binding. Groups restrict access. Suspension is reversible. Revoke the binding for offboarding. Only enabled bindings from the first 100 entries are listed.",
+  "createGroup": "Create group",
+  "updateGroup": "Save group",
+  "cancelGroup": "Cancel edit",
+  "assignGroup": "Assign group",
+  "groupOverlap": "Binding and group overlap, subject to credential and route checks",
+  "groupConfirm": "Access may change and previous approvals may expire. Continue?",
+  "groupError": "Request failed. Refresh and check versions, name and scopes.",
+  "members": "Enabled bindings",
+  "group_id": "Group ID",
+  "assignment_revision": "Assignment revision"
 }

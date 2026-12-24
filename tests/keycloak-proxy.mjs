@@ -32,7 +32,8 @@ const akb=process.env.LAB_AKB_DIR
 if(akb)assert.ok(process.env.LAB_OCTOP)
 const passagePolicy=enabled=>manage('applications/'+app.id+'/gateway-access/proxy:mcp:passages','PUT',{enabled,require_dpop:true})
 const policy=enabled=>manage('applications/'+app.id+'/gateway-access/'+scope,'PUT',{enabled,require_dpop:true})
-await manage('agents/'+agent.id+'/bindings/'+app.id,'PUT',{local_subject:'analyst',scopes:scope+' proxy:mcp:ticket proxy:agent:research'+(akb?' proxy:mcp:passages':'')})
+const allScopes=scope+' proxy:mcp:ticket proxy:agent:research'+(akb?' proxy:mcp:passages':'')
+await manage('agents/'+agent.id+'/bindings/'+app.id,'PUT',{local_subject:'analyst',scopes:allScopes})
 await manage('applications/'+app.id+'/gateway-access/proxy:mcp:ticket','PUT',{enabled:true,require_dpop:true})
 if(akb)await passagePolicy(true)
 await manage('applications/'+app.id+'/gateway-access/proxy:agent:research','PUT',{enabled:true,require_dpop:true})
@@ -169,6 +170,26 @@ try{
     catch(e){if(e.code!=='ECONNREFUSED'||server.exitCode!==null)throw e;await wait(100)}
   }
   assert.equal(first?.output,'accepted')
+  const groups='applications/'+app.id+'/groups'
+  let group
+  if(process.env.LAB_GROUP_UI){
+    const {assignFromConsole}=await import('./group-console.mjs')
+    await assignFromConsole(chromium,dir,app.id,agent.id,allScopes)
+    group=(await manage(groups,'GET'))[0]
+  }else{
+    group=await manage(groups,'POST',{name:'Service desk',scopes:allScopes})
+    await manage(groups+'/'+group.id+'/members/'+agent.id,'PUT',{group_revision:group.revision,assignment_revision:0})
+  }
+  const updateGroup=async(enabled,scopes=allScopes)=>{
+    group=await manage(groups+'/'+group.id,'PUT',{revision:group.revision,enabled,scopes})
+  }
+  assert.equal((await manage(groups,'GET'))[0].members,1)
+  await updateGroup(true,'proxy:mcp:ticket')
+  await assert.rejects(invoke,/Proxy HTTP 403/)
+  await updateGroup(false)
+  await assert.rejects(invoke,/Proxy HTTP 403/)
+  await updateGroup(true)
+  console.log('Application group assignment, scope narrowing and suspension passed')
   await policy(false)
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await policy(true)
@@ -256,6 +277,14 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
         await approve(pending)
         return ()=>invokeProxy(client,tls,{...input,approval_id:pending.approval_id})
       }
+      const preTransfer=await task()
+      await updateGroup(false)
+      await assert.rejects(preTransfer,/Proxy HTTP 403/)
+      await updateGroup(true)
+      assert.equal((await preTransfer()).reason,'INVALID_GRANT')
+      assert.equal((await check()).business_status,'SUCCESS')
+      assert.equal(delegated,0)
+      console.log('Group revision invalidated previous approval and retained receipt ownership')
       const prior=await task()
       await page.locator('[data-page=controls]').click()
       const route=page.locator('#routeRows tr').filter({hasText:'proxy:agent:research'})

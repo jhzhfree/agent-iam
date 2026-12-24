@@ -83,5 +83,17 @@
   "confirmRevoke": "确认撤销此智能体在所有应用中的 IAM 凭证？",
   "revokedAll": "已在本平台撤销凭证。外部会话需单独处理。",
   "lease": "设置有效期",
-  "enterLease": "请输入带时区的未来时间，如 2030-01-01T00:00:00Z"
+  "enterLease": "请输入带时区的未来时间，如 2030-01-01T00:00:00Z",
+  "accessGroups": "应用权限组",
+  "groupHelp": "每个绑定最多加入一个组。组只能收窄范围。停组可恢复，离岗请撤销绑定。选择器仅列出绑定列表前 100 条中的本应用有效开关项。",
+  "createGroup": "创建组",
+  "updateGroup": "保存权限组",
+  "cancelGroup": "取消编辑",
+  "assignGroup": "分配权限组",
+  "groupOverlap": "绑定与组的交集，仍受凭证和路由策略限制",
+  "groupConfirm": "此操作可能改变访问权限并使旧审批失效。确认继续？",
+  "groupError": "操作失败，请刷新核对最新版本、组名与权限范围。",
+  "members": "启用绑定数",
+  "group_id": "权限组 ID",
+  "assignment_revision": "分配版本"
 }

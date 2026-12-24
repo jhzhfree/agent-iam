@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [应用权限组、调岗与离岗验收](docs/zh-CN/application-groups.md)
 - [代理访问策略、授权有效期与凭证撤销](docs/zh-CN/gateway-access.md)
 - [Keycloak 26.8.2 实际发证、升级说明与代理联调](docs/zh-CN/keycloak-proxy.md)
 

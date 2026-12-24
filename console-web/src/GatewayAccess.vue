@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ApplicationGroups from './ApplicationGroups.vue'
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -81,4 +82,5 @@ function edit(row: Policy) {
     </tbody></table>
     <p v-else>{{t('empty')}}</p>
   </section>
+  <ApplicationGroups v-if="app" :key="app" :app="app" :api="api" />
 </template>

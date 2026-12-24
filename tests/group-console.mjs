@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {preview} from '../console-web/node_modules/vite/dist/node/index.js'
+
+// The preview serves the built console against the disposable control plane.
+export async function assignFromConsole(chromium,dir,app,agent,scopes){
+  const server=await preview({root:'console-web',configFile:false,preview:{
+    host:'localhost',port:5173,strictPort:true,proxy:{'/api':'http://127.0.0.1:8081'}
+  }})
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+  try{
+    const page=await browser.newPage()
+    page.setDefaultTimeout(15000)
+    page.on('dialog',dialog=>dialog.accept())
+    await page.goto('http://localhost:5173/')
+    await page.fill('#username','operator')
+    await page.fill('#password',readFileSync(dir+'/operator-password','utf8'))
+    await page.click('#kc-login')
+    await page.locator('nav').getByText('Proxy access').click()
+    await page.locator('main form').first().locator('select').first().selectOption(app)
+    const panel=page.locator('#app-groups')
+    const editor=panel.locator('form').first()
+    await editor.locator('input').nth(0).fill('Service desk')
+    await editor.locator('input').nth(1).fill(scopes)
+    await panel.getByText('Create group',{exact:true}).click()
+    const assign=panel.locator('form').last()
+    await panel.getByText('Assign group',{exact:true}).waitFor()
+    await assign.locator('select').first().selectOption(agent)
+    await assign.locator('select').last().selectOption({label:'Service desk'})
+    assert.match(await assign.locator('p').innerText(),/proxy:llm:chat/)
+    await panel.getByText('Assign group',{exact:true}).click()
+    await panel.locator('tbody tr td:nth-child(4)').filter({hasText:/^1$/}).waitFor()
+    console.log('IAM console created and assigned an application group')
+  }finally{
+    await browser.close()
+    server.httpServer.close()
+  }
+}

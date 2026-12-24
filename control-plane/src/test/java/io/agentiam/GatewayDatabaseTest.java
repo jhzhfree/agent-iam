@@ -26,7 +26,8 @@ class GatewayDatabaseTest {
             try {
                 db.execute("SET search_path TO "+schema);
                 new ResourceDatabasePopulator(new ClassPathResource("db/migration/V1__initial.sql"),
-                    new ClassPathResource("db/migration/V2__gateway_access.sql")).execute(source);
+                    new ClassPathResource("db/migration/V2__gateway_access.sql"),
+                    new ClassPathResource("db/migration/V3__application_groups.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -62,6 +63,46 @@ class GatewayDatabaseTest {
                 denied.run();
                 rotate.run();
                 api.verify(app,secret,request);
+                var groups=new ApplicationGroups(api);
+                var group=(Map<?,?>)groups.create(app,Map.of("name","Support","scopes",scope+" export"),admin);
+                UUID gid=(UUID)group.get("id");
+                var assignment=new ApplicationGroups.Assignment(0L,1L);
+                UUID other=UUID.randomUUID();
+                db.update("INSERT INTO application(id,name,resource,mode,verifier_hash) VALUES (?,'other',?,'BOTH',?)",other,audience+"/other",api.digest(secret));
+                api.bind(agent,other,Map.of("local_subject","alice","scopes",scope),admin);
+                assertThrows(ResponseStatusException.class,()->groups.assign(other,gid,agent,assignment,admin));
+                groups.assign(app,gid,agent,assignment,admin);
+                assertThrows(ResponseStatusException.class,()->groups.assign(app,gid,agent,assignment,admin));
+                assertEquals(scope,api.grant(agent,app,"API_KEY").get("scopes"));
+                assertEquals(gid+":1:1",((Map<?,?>)api.verify(app,secret,request)).get("assignment_version"));
+                groups.update(app,gid,new ApplicationGroups.Update(1L,true,"export"),admin);
+                denied.run();
+                assertThrows(ResponseStatusException.class,()->api.createKey(issue,admin));
+                api.bind(agent,app,Map.of("local_subject","alice","scopes",scope+" export"),admin);
+                denied.run(); // the old key has no export scope
+                assertEquals("export",api.grant(agent,app,"API_KEY").get("scopes"));
+                assertThrows(ResponseStatusException.class,()->groups.update(app,gid,new ApplicationGroups.Update(1L,true,scope),admin));
+                groups.update(app,gid,new ApplicationGroups.Update(2L,false,scope),admin);
+                denied.run();
+                assertThrows(ResponseStatusException.class,()->api.invite(issue,admin));
+                groups.update(app,gid,new ApplicationGroups.Update(3L,true,scope),admin);
+                assertEquals(gid+":1:4",((Map<?,?>)api.verify(app,secret,request)).get("assignment_version"));
+                var next=(Map<?,?>)groups.create(app,Map.of("name","Review","scopes",scope),admin);
+                var nextId=(UUID)next.get("id");
+                var oldAssignment=new ApplicationGroups.Assignment(0L,1L);
+                assertThrows(ResponseStatusException.class,()->groups.assign(app,nextId,agent,oldAssignment,admin));
+                groups.assign(app,nextId,agent,new ApplicationGroups.Assignment(1L,1L),admin);
+                assertEquals(nextId+":2:1",((Map<?,?>)api.verify(app,secret,request)).get("assignment_version"));
+                api.revokeBinding(agent,app,admin);
+                denied.run();
+                api.bind(agent,app,Map.of("local_subject","alice","scopes",scope+" export"),admin);
+                denied.run();
+                assertEquals(scope,api.grant(agent,app,"API_KEY").get("scopes"));
+                var stale=new ApplicationGroups.Assignment(2L,4L);
+                assertThrows(ResponseStatusException.class,()->groups.assign(app,gid,agent,stale,admin));
+                rotate.run();
+                api.verify(app,secret,request);
+                assertEquals(2,db.queryForObject("SELECT count(*) FROM audit_event WHERE event_type='GROUP_ASSIGNED'",Integer.class));
                 db.update("INSERT INTO enrollment(id,agent_id,app_id,code_hash,binding_epoch,expires_at,status,kc_id) VALUES(?,?,?,'fixture',?,now(),'ACTIVE','client')",UUID.randomUUID(),agent,app,UUID.randomUUID());
                 doThrow(new IllegalStateException()).when(kc).disable("client");
                 var revoke=(Map<?,?>)controller.revoke(agent,admin);

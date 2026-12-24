@@ -94,3 +94,7 @@ LAB_OCTOP="$(cd ../Octop && pwd)" EAC_IAM_LAB="$(cd ../agent-iam && pwd)" \
 ### 文本规则验证
 
 联调依赖网关迁移 006。提交人同时设置字节上限、禁用词、注入短语和输入邮箱开关，另一名管理员检查草稿后发布。确认禁用词和注入短语均不触发模拟模型，正常输入命中返回禁用词时已调用模型但不交付文本。复核回滚后正常调用恢复。身份与路由范围仍由 IAM 独立校验。
+
+### 应用权限组
+
+先构建 control-plane 和 console-web。设置 LAB_GROUP_UI=1 与 LAB_OCTOP 后运行 tests/run-keycloak-proxy.sh，测试会在 localhost:5173 启动临时管理台，使用本地管理域登录并创建和分配权限组。随后验证范围收窄、停用、恢复、旧审批失效和原身份查单。详情见[应用权限组](application-groups.md)。
