@@ -22,7 +22,7 @@ public class ApplicationGroups {
     @GetMapping
     Object list(@PathVariable UUID app) {
         return api.db.queryForList("""
-            SELECT g.id,g.name,g.scopes,g.enabled,g.revision,count(b.agent_id) AS members
+            SELECT g.id,g.name,g.scopes,g.enabled,g.revision,g.directory_group_id,count(b.agent_id) AS members
             FROM application_group g LEFT JOIN binding b
               ON b.app_id=g.app_id AND b.group_id=g.id AND b.enabled
             WHERE g.app_id=? GROUP BY g.app_id,g.id ORDER BY g.name

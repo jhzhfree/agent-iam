@@ -382,6 +382,34 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
     if(status===200)assert.equal(res.headers.get('X-Keycloak-Sync'),'OK')
     return res.json()
   }
+  const departments='scim/v2/Groups'
+  const members=[{value:owner.id}]
+  let dept=await manage(departments,'POST',{schemas:['urn:ietf:params:scim:schemas:core:2.0:Group'],
+    externalId:'hr-support',displayName:'Support',members})
+  const lookup=await manage(departments+'?filter='+encodeURIComponent('externalId eq "hr-support"'),'GET')
+  assert.deepEqual(lookup.Resources[0].members,members)
+  const requirement=await manage(groups+'/'+group.id+'/directory','PUT',{
+    directory_group_id:dept.id,directory_revision:1,revision:group.revision})
+  const reconcile=async()=> (await manage('directory/groups/'+dept.id+'/reconciliation','GET'))[0].membership
+  const sync=async(value,status=200,version=dept.meta.version)=>{
+    const res=await fetch(base+'/api/v1/admin/'+departments+'/'+dept.id,{method:'PATCH',
+      headers:{Authorization:'Bearer '+admin,'Content-Type':'application/scim+json','If-Match':version},
+      body:JSON.stringify({schemas:['urn:ietf:params:scim:api:messages:2.0:PatchOp'],Operations:[{op:'replace',path:'members',value}]})})
+    assert.equal(res.status,status)
+    if(status===200)dept=await res.json()
+  }
+  assert.equal(await reconcile(),'MATCH')
+  const before=dept.meta.version
+  await sync([{value:randomUUID()}],404)
+  assert.equal(await reconcile(),'MATCH')
+  await sync([])
+  await sync(members,412,before)
+  assert.equal(await reconcile(),'NOT_MEMBER')
+  await assert.rejects(invoke,/Proxy HTTP 403/)
+  await sync(members)
+  assert.equal((await manage(groups,'GET'))[0].revision,requirement.revision+2)
+  assert.equal(await reconcile(),'MATCH')
+  console.log('SCIM Groups membership gate, rollback, reconciliation and revision checks passed')
   const off=await setActive(false,owner.meta.version)
   await assert.rejects(invoke,/Proxy HTTP 403/)
   await assert.rejects(check,/Proxy HTTP 403/)
@@ -393,6 +421,10 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   assert.equal(binding.enabled,false)
   await linkOwner(binding.assignment_revision,3)
   await assert.rejects(invoke,/Proxy HTTP 403/)
+  assert.equal(await reconcile(),'STALE')
+  await assert.rejects(manage('enrollments','POST',{agent_id:agent.id,app_id:app.id}),/returned 40[13]/)
+  await sync(members)
+  assert.equal(await reconcile(),'MATCH')
   const newCode=await manage('enrollments','POST',{agent_id:agent.id,app_id:app.id})
   const replacement=generateKeys()
   const fresh=await enroll(base,newCode.enrollment_code,replacement,'http://localhost:8080/realms/agents',true)

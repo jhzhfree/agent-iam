@@ -105,5 +105,12 @@
   "linkOwner": "关联人员",
   "reauthorize": "重新授权",
   "linkConfirm": "确认将此人员与该应用绑定关联或重新授权？",
-  "linkError": "人员或绑定已变化，请重新查询。"
+  "linkError": "人员或绑定已变化，请重新查询。",
+  "membershipCheck": "成员对账",
+  "membershipHint": "仅检查目录成员关系，包含已停用绑定。匹配不代表可访问。",
+  "member_MATCH": "匹配",
+  "member_UNLINKED": "未关联人员",
+  "member_INACTIVE": "人员已停用",
+  "member_NOT_MEMBER": "不在组内",
+  "member_STALE": "需重新确认成员资格"
 }

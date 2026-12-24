@@ -175,4 +175,119 @@ public class Directory {
             .header("X-Keycloak-Sync",failed==0?"OK":"FAILED")
             .header("X-Failed-Clients",Integer.toString(failed)).body(user(change.row()));
     }
+
+    static final String GROUPS="/scim/v2/Groups";
+    static final String GROUP="urn:ietf:params:scim:schemas:core:2.0:Group";
+
+    private Map<String,Object> group(UUID id,boolean lock){
+        var rows=api.db.queryForList("SELECT * FROM directory_group WHERE id=?"+(lock?" FOR UPDATE":" FOR SHARE"),id);
+        if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        return rows.getFirst();
+    }
+
+    private Map<String,Object> resource(Map<String,Object> row){
+        var members=api.db.queryForList("SELECT user_id AS value FROM directory_member WHERE group_id=? ORDER BY user_id",row.get("id"));
+        return Map.of("schemas",List.of(GROUP),"id",row.get("id"),"displayName",row.get("display_name"),
+            "externalId",row.get("external_id"),"members",members,
+            "meta",Map.of("resourceType","Group","version",version(row)));
+    }
+
+    private void replaceMembers(UUID id,Object members){
+        if(!(members instanceof List<?> list)||list.size()>1000)throw Api.bad();
+        Set<UUID> ids=new TreeSet<>();
+        for(Object item:list){
+            if(!(item instanceof Map<?,?> entry)||(entry.containsKey("type")&&!"User".equals(entry.get("type"))))throw Api.bad();
+            try{
+                if(!ids.add(UUID.fromString(text(entry,"value"))))throw Api.bad();
+            }catch(IllegalArgumentException e){throw Api.bad();}
+        }
+        api.db.update("DELETE FROM directory_member WHERE group_id=?",id);
+        for(UUID user:ids){
+            var person=read(user,true);
+            if(!Boolean.TRUE.equals(person.get("active")))throw new ResponseStatusException(HttpStatus.CONFLICT);
+            api.db.update("INSERT INTO directory_member(group_id,user_id,user_revision) VALUES(?,?,?)",id,user,person.get("revision"));
+        }
+    }
+
+    @Transactional
+    @PostMapping(value=GROUPS,produces=MEDIA)
+    ResponseEntity<?> createGroup(@RequestBody Map<String,Object> body,@AuthenticationPrincipal Jwt admin){
+        if(!List.of(GROUP).equals(body.get("schemas")))throw Api.bad();
+        UUID id=UUID.randomUUID();
+        if(api.db.update("INSERT INTO directory_group(id,external_id,display_name) VALUES(?,?,?) ON CONFLICT DO NOTHING",
+            id,text(body,"externalId"),text(body,"displayName"))!=1)throw new ResponseStatusException(HttpStatus.CONFLICT);
+        replaceMembers(id,body.getOrDefault("members",List.of()));
+        api.audit("DIRECTORY_GROUP_CREATED",admin.getSubject(),id.toString());
+        var row=group(id,false);
+        return ResponseEntity.status(201).eTag(version(row)).body(resource(row));
+    }
+
+    @Transactional
+    @GetMapping(value=GROUPS+"/{id}",produces=MEDIA)
+    ResponseEntity<?> getGroup(@PathVariable UUID id){
+        var row=group(id,false);
+        return ResponseEntity.ok().eTag(version(row)).body(resource(row));
+    }
+
+    @Transactional
+    @GetMapping(value=GROUPS,produces=MEDIA)
+    Object groups(@RequestParam String filter){
+        var match=java.util.regex.Pattern.compile("(?i)externalId +eq +\"([^\"]{1,128})\"").matcher(filter);
+        if(!match.matches())throw Api.bad();
+        var rows=api.db.queryForList("SELECT * FROM directory_group WHERE external_id=? FOR SHARE",match.group(1));
+        return Map.of("schemas",List.of(PROTOCOL+"ListResponse"),"startIndex",1,"totalResults",rows.size(),
+            "itemsPerPage",rows.size(),"Resources",rows.stream().map(this::resource).toList());
+    }
+
+    @Transactional
+    @PatchMapping(value=GROUPS+"/{id}",produces=MEDIA)
+    ResponseEntity<?> patchGroup(@PathVariable UUID id,@RequestHeader(value="If-Match",required=false) String match,
+                                 @RequestBody Map<String,Object> body,@AuthenticationPrincipal Jwt admin){
+        if(!List.of(PROTOCOL+"PatchOp").equals(body.get("schemas"))
+            ||!(body.get("Operations") instanceof List<?> ops)||ops.size()!=1
+            ||!(ops.getFirst() instanceof Map<?,?> op)||!"replace".equalsIgnoreCase(text(op,"op"))
+            ||!"members".equalsIgnoreCase(text(op,"path")))throw Api.bad();
+        if(!version(group(id,true)).equals(match))throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
+        replaceMembers(id,op.get("value"));
+        api.db.update("UPDATE directory_group SET revision=revision+1 WHERE id=?",id);
+        // Invalidate approvals even if a user leaves and subsequently rejoins.
+        api.db.update("UPDATE application_group SET revision=revision+1 WHERE directory_group_id=?",id);
+        var row=group(id,false);
+        api.audit("DIRECTORY_MEMBERS_REPLACED",admin.getSubject(),id+":"+row.get("revision"));
+        return ResponseEntity.ok().eTag(version(row)).body(resource(row));
+    }
+
+    record Requirement(UUID directory_group_id,Long revision,Long directory_revision) {}
+
+    @Transactional
+    @PutMapping("/applications/{app}/groups/{id}/directory")
+    Object requireMembership(@PathVariable UUID app,@PathVariable UUID id,@RequestBody Requirement request,
+                             @AuthenticationPrincipal Jwt admin){
+        if(!group(request.directory_group_id(),false).get("revision").equals(request.directory_revision()))
+            throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
+        var rows=api.db.queryForList("""
+            UPDATE application_group SET directory_group_id=?,revision=revision+1
+            WHERE app_id=? AND id=? AND revision=? RETURNING id,revision,directory_group_id
+            """,request.directory_group_id(),app,id,request.revision());
+        if(rows.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT);
+        api.audit("DIRECTORY_REQUIRED",admin.getSubject(),app+":"+id+":"+request.directory_group_id());
+        return rows.getFirst();
+    }
+
+    @GetMapping("/directory/groups/{id}/reconciliation")
+    Object reconciliation(@PathVariable UUID id){
+        group(id,false);
+        return api.db.queryForList("""
+            SELECT g.app_id,g.id AS group_id,b.agent_id,b.owner_id,
+              CASE WHEN b.owner_id IS NULL THEN 'UNLINKED'
+                   WHEN NOT u.active THEN 'INACTIVE'
+                   WHEN m.user_id IS NULL THEN 'NOT_MEMBER'
+                   WHEN m.user_revision<>u.revision THEN 'STALE'
+                   ELSE 'MATCH' END AS membership
+            FROM application_group g JOIN binding b ON b.app_id=g.app_id AND b.group_id=g.id
+            LEFT JOIN directory_user u ON u.id=b.owner_id
+            LEFT JOIN directory_member m ON m.group_id=g.directory_group_id AND m.user_id=b.owner_id
+            WHERE g.directory_group_id=? ORDER BY g.app_id,g.id,b.agent_id
+            """,id);
+    }
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, ref} from 'vue'
 import {useI18n} from 'vue-i18n'
-type Group = {id:string;name:string;revision:number;enabled:boolean;scopes:string;members:number}
+type Group = {id:string;name:string;revision:number;enabled:boolean;scopes:string;members:number;directory_group_id:string|null}
 type Binding = {agent_id:string;app_id:string;local_subject:string;group_id:string|null;assignment_revision:number;enabled:boolean;scopes:string}
 const props=defineProps<{app:string;api:(path:string,method?:string,body?:unknown)=>Promise<any>}>()
 const {t}=useI18n()
@@ -18,7 +18,20 @@ function reset(g?:Group){
   scopes.value=g?.scopes||''
   enabled.value=g?.enabled??true
 }
+type Check={app_id:string;group_id:string;agent_id:string;owner_id:string|null;membership:string}
+const report=ref<{group:Group;rows:Check[]}>()
+async function reconcile(group:Group){
+  busy.value=true
+  report.value=undefined
+  error.value=''
+  try{
+    const rows:Check[]=await props.api('directory/groups/'+group.directory_group_id+'/reconciliation')
+    report.value={group,rows:rows.filter(r=>r.app_id===props.app&&r.group_id===group.id)}
+  }catch{error.value=t('error')}
+  finally{busy.value=false}
+}
 async function load(){
+  report.value=undefined
   busy.value=true
   error.value=''
   try{
@@ -65,9 +78,21 @@ async function submit(assign:boolean){
    <thead><tr><th v-for="key in ['name','scopes','enabled','members','revision']" :key="key">{{t(key)}}</th><th></th></tr></thead>
    <tbody><tr v-for="g in groups" :key="g.id">
     <td>{{g.name}}</td><td>{{g.scopes}}</td><td>{{t(String(g.enabled))}}</td><td>{{g.members}}</td><td>{{g.revision}}</td>
-    <td><button @click="reset(g)" :disabled="busy">{{t('editRoute')}}</button></td>
+    <td><button v-if="g.directory_group_id" @click="reconcile(g)" :disabled="busy">{{t('membershipCheck')}}</button>
+    <button @click="reset(g)" :disabled="busy">{{t('editRoute')}}</button></td>
    </tr></tbody>
   </table></div>
+  <div v-if="report" class="table">
+   <h3>{{report.group.name}} · {{report.group.directory_group_id}}</h3>
+   <p>{{t('membershipHint')}}</p>
+   <p v-if="!report.rows.length">{{t('empty')}}</p>
+   <table v-else>
+    <thead><tr><th>{{t('agent_id')}}</th><th>{{t('owner_id')}}</th><th>{{t('membershipCheck')}}</th></tr></thead>
+    <tbody><tr v-for="row in report.rows" :key="row.agent_id">
+     <td>{{row.agent_id}}</td><td>{{row.owner_id||'—'}}</td><td>{{t('member_'+row.membership)}}</td>
+    </tr></tbody>
+   </table>
+  </div>
   <form v-if="groups.length" @submit.prevent="submit(true)">
    <div class="fields">
     <label>{{t('bindings')}}<select v-model="agent" required>

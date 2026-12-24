@@ -105,5 +105,12 @@
   "linkOwner": "Link person",
   "reauthorize": "Reauthorize",
   "linkConfirm": "Link or reauthorize this person for the selected binding?",
-  "linkError": "Check the person and binding and search again."
+  "linkError": "Check the person and binding and search again.",
+  "membershipCheck": "Check membership",
+  "membershipHint": "Includes disabled bindings. A match alone does not grant access.",
+  "member_MATCH": "Match",
+  "member_UNLINKED": "Unlinked",
+  "member_INACTIVE": "Inactive user",
+  "member_NOT_MEMBER": "Not a member",
+  "member_STALE": "Reconfirmation required"
 }

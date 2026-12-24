@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V2.1 目录组、调岗与成员对账](docs/zh-CN/directory-groups.md)
 - [V2.0 人员目录、跨应用撤权与复职](docs/zh-CN/directory-lifecycle.md)
 - [应用权限组、调岗与离岗验收](docs/zh-CN/application-groups.md)
 - [代理访问策略、授权有效期与凭证撤销](docs/zh-CN/gateway-access.md)
