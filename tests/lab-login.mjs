@@ -4,7 +4,7 @@ import {readFileSync,writeFileSync} from 'node:fs'
 import {parseEnv} from 'node:util'
 import assert from 'node:assert/strict'
 
-export async function login(chromium, directory) {
+export async function login(chromium, directory, username='operator') {
   const issuer='http://localhost:8080/realms/management/protocol/openid-connect'
   const client_id='agentiam-console', redirect_uri='http://localhost:5173/callback'
   const code_verifier=randomBytes(48).toString('base64url')
@@ -16,15 +16,15 @@ export async function login(chromium, directory) {
     const page=await browser.newPage()
     await page.route(redirect_uri+'**',route=>route.fulfill({body:'ok'}))
     await page.goto(issuer+'/auth?'+params)
-    const passwordFile=directory+'/operator-password'
+    const passwordFile=directory+'/'+username+'-password'
     const initial=parseEnv(readFileSync(directory+'/.env','utf8')).CONSOLE_PASSWORD
     let password=initial
     try {password=readFileSync(passwordFile,'utf8')}catch(e){if(e.code!=='ENOENT')throw e}
-    await page.fill('#username','operator')
+    await page.fill('#username',username)
     await page.fill('#password',password)
     await page.click('#kc-login')
     if(await page.locator('#firstName').count()){
-      await page.fill('#email','operator@example.invalid')
+      await page.fill('#email',username+'@example.invalid')
       await page.fill('#firstName','Lab')
       await page.fill('#lastName','Operator')
       await page.click('#kc-submit')

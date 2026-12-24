@@ -38,10 +38,11 @@ import java.util.*;
     FROM binding b JOIN agent a ON a.id=b.agent_id JOIN application p ON p.id=b.app_id
     LEFT JOIN directory_user u ON u.id=b.owner_id
     LEFT JOIN application_group g ON g.app_id=b.app_id AND g.id=b.group_id
-    LEFT JOIN directory_member dm ON dm.group_id=g.directory_group_id AND dm.user_id=u.id AND dm.user_revision=u.revision
     WHERE b.agent_id=? AND b.app_id=? AND b.enabled AND (b.valid_until IS NULL OR b.valid_until>now())
       AND a.enabled AND p.enabled AND (b.owner_id IS NULL OR u.active)
-      AND (g.directory_group_id IS NULL OR dm.user_id IS NOT NULL)
+      AND (g.directory_group_id IS NULL OR EXISTS (
+        SELECT 1 FROM organization_path path JOIN directory_member dm ON dm.group_id=path.descendant
+        WHERE path.ancestor=g.directory_group_id AND dm.user_id=u.id AND dm.user_revision=u.revision))
     """,a,app);
   if(!allows(row.get("agent_mode"),type)||!allows(row.get("app_mode"),type))throw denied();
   ApplicationGroups.restrict(row);

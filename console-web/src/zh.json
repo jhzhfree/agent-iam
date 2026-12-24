@@ -112,5 +112,18 @@
   "member_UNLINKED": "未关联人员",
   "member_INACTIVE": "人员已停用",
   "member_NOT_MEMBER": "不在组内",
-  "member_STALE": "需重新确认成员资格"
+  "member_STALE": "需重新确认成员资格",
+  "orgTitle": "组织变更与复核",
+  "orgHelp": "刷新后选择部门及新上级。下级成员将满足上级目录条件，影响所有关联应用。复核列表以加减号标注新增和移除的应用组路径。",
+  "orgRoot": "顶级部门",
+  "orgUnit": "部门 → 当前上级",
+  "orgParent": "新上级",
+  "orgSubmit": "提交申请",
+  "orgTicket": "申请编号",
+  "orgLookup": "查看影响",
+  "orgBy": "申请人及截止时间",
+  "org_approve": "批准",
+  "org_reject": "拒绝",
+  "orgSent": "请将申请编号交给另一名管理员复核。",
+  "orgError": "操作失败，请核对编号、版本、层级和复核人后刷新。"
 }

@@ -112,5 +112,18 @@
   "member_UNLINKED": "Unlinked",
   "member_INACTIVE": "Inactive user",
   "member_NOT_MEMBER": "Not a member",
-  "member_STALE": "Reconfirmation required"
+  "member_STALE": "Reconfirmation required",
+  "orgTitle": "Organization review",
+  "orgHelp": "Refresh and select a department and its new parent. Members qualify for ancestor groups across applications. Plus and minus indicate added and removed application group paths.",
+  "orgRoot": "Top level",
+  "orgUnit": "Department → Current parent",
+  "orgParent": "New parent",
+  "orgSubmit": "Submit request",
+  "orgTicket": "Request ID",
+  "orgLookup": "Review impact",
+  "orgBy": "Requester and expiry",
+  "org_approve": "Approve",
+  "org_reject": "Reject",
+  "orgSent": "Share this ID with a different administrator.",
+  "orgError": "Check the request ID, version, hierarchy and reviewer, then refresh."
 }

@@ -216,6 +216,7 @@ public class Directory {
         UUID id=UUID.randomUUID();
         if(api.db.update("INSERT INTO directory_group(id,external_id,display_name) VALUES(?,?,?) ON CONFLICT DO NOTHING",
             id,text(body,"externalId"),text(body,"displayName"))!=1)throw new ResponseStatusException(HttpStatus.CONFLICT);
+        api.db.update("INSERT INTO organization_path VALUES(?,?,0)",id,id);
         replaceMembers(id,body.getOrDefault("members",List.of()));
         api.audit("DIRECTORY_GROUP_CREATED",admin.getSubject(),id.toString());
         var row=group(id,false);
@@ -247,11 +248,12 @@ public class Directory {
             ||!(body.get("Operations") instanceof List<?> ops)||ops.size()!=1
             ||!(ops.getFirst() instanceof Map<?,?> op)||!"replace".equalsIgnoreCase(text(op,"op"))
             ||!"members".equalsIgnoreCase(text(op,"path")))throw Api.bad();
+        Organization.advance(api);
         if(!version(group(id,true)).equals(match))throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
         replaceMembers(id,op.get("value"));
         api.db.update("UPDATE directory_group SET revision=revision+1 WHERE id=?",id);
         // Invalidate approvals even if a user leaves and subsequently rejoins.
-        api.db.update("UPDATE application_group SET revision=revision+1 WHERE directory_group_id=?",id);
+        api.db.update("UPDATE application_group SET revision=revision+1 WHERE directory_group_id IN (SELECT ancestor FROM organization_path WHERE descendant=?)",id);
         var row=group(id,false);
         api.audit("DIRECTORY_MEMBERS_REPLACED",admin.getSubject(),id+":"+row.get("revision"));
         return ResponseEntity.ok().eTag(version(row)).body(resource(row));
@@ -263,6 +265,7 @@ public class Directory {
     @PutMapping("/applications/{app}/groups/{id}/directory")
     Object requireMembership(@PathVariable UUID app,@PathVariable UUID id,@RequestBody Requirement request,
                              @AuthenticationPrincipal Jwt admin){
+        Organization.advance(api);
         if(!group(request.directory_group_id(),false).get("revision").equals(request.directory_revision()))
             throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED);
         var rows=api.db.queryForList("""
@@ -278,7 +281,7 @@ public class Directory {
     Object reconciliation(@PathVariable UUID id){
         group(id,false);
         return api.db.queryForList("""
-            SELECT g.app_id,g.id AS group_id,b.agent_id,b.owner_id,
+            SELECT g.app_id,g.id AS group_id,b.agent_id,b.owner_id,m.group_id AS source_group_id,
               CASE WHEN b.owner_id IS NULL THEN 'UNLINKED'
                    WHEN NOT u.active THEN 'INACTIVE'
                    WHEN m.user_id IS NULL THEN 'NOT_MEMBER'
@@ -286,7 +289,12 @@ public class Directory {
                    ELSE 'MATCH' END AS membership
             FROM application_group g JOIN binding b ON b.app_id=g.app_id AND b.group_id=g.id
             LEFT JOIN directory_user u ON u.id=b.owner_id
-            LEFT JOIN directory_member m ON m.group_id=g.directory_group_id AND m.user_id=b.owner_id
+            LEFT JOIN LATERAL (
+                SELECT dm.user_id,dm.user_revision,dm.group_id FROM organization_path p
+                JOIN directory_member dm ON dm.group_id=p.descendant
+                WHERE p.ancestor=g.directory_group_id AND dm.user_id=b.owner_id
+                ORDER BY dm.user_revision DESC,p.depth,dm.group_id LIMIT 1
+            ) m ON true
             WHERE g.directory_group_id=? ORDER BY g.app_id,g.id,b.agent_id
             """,id);
     }

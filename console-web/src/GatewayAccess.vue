@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Organization from "./Organization.vue"
 import DirectoryLinks from './DirectoryLinks.vue'
 import ApplicationGroups from './ApplicationGroups.vue'
 import { ref, watch } from 'vue'
@@ -85,4 +86,5 @@ function edit(row: Policy) {
   </section>
   <ApplicationGroups v-if="app" :key="app" :app="app" :api="api" />
   <DirectoryLinks v-if="app" :key="'directory-'+app" :app="app" :api="api" />
+  <Organization :api="api" />
 </template>

@@ -24,7 +24,11 @@ python3 "$LAB_DIR/deploy/init.py" >/dev/null
 "$GATEWAY_DIR/deploy/security/dev-certs.sh" "$LAB_DIR/tls" >/dev/null 2>&1
 (cd "$GATEWAY_DIR" && go build -o "$LAB_DIR/guardrails" ./cmd/guardrails)
 python3 - <<'PY'
-import socket
+import socket,json,os,pathlib
+realm=pathlib.Path(os.environ["LAB_DIR"])/"deploy/generated/management-realm.json"
+data=json.loads(realm.read_text())
+data["users"].append(dict(data["users"][0],username="reviewer",email="reviewer@example.invalid"))
+realm.write_text(json.dumps(data))
 for port in (8080,8081,18443):
     with socket.socket() as s:
         s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
