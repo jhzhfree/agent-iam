@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import {computed,ref,onMounted,onUnmounted,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
+import RiskOverview from './RiskOverview.vue'
+const overview=ref<InstanceType<typeof RiskOverview>>()
 import Glyph from './Glyph.vue'
 import type {Route} from './route'
 import RouteHistory from './RouteHistory.vue'
 import RouteGraph from './RouteGraph.vue'
 const graph=ref(false)
 const props=defineProps<{api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
-defineEmits<{inspect:[id:string]}>()
+defineEmits<{inspect:[id:string],reviews:[]}>()
 const {t,locale}=useI18n()
 const rows=ref<Route[]>([]),busy=ref(false),failed=ref(false),time=ref<Date>(),selected=ref<Route>()
 const state=ref('ALL'),query=ref(''),app=ref(''),ticket=ref(''),page=ref(0),message=ref('')
@@ -35,6 +37,7 @@ function choose(r:Route){
  modal.value?.showModal()
 }
 async function load(){
+ void overview.value?.load()
  if(busy.value)return
  busy.value=true
  try{
@@ -64,6 +67,7 @@ defineExpose({load})
 </script>
 <template>
 <div id="operations">
+ <RiskOverview ref="overview" :api="api" @reviews="$emit('reviews')"/>
  <div class="opline"><span role="status" :class="{stale:failed}">{{failed?t('opStale'):time?t('opTime')+' '+time.toLocaleTimeString(locale):t('opLoading')}}</span>
  <select :aria-label="t('applications')" v-model="app"><option value="">{{t('opAllApps')}}</option><option v-for="[id,name] in applications" :key="id" :value="id">{{name}} · {{id.slice(0,6)}}</option></select></div>
  <template v-if="time">

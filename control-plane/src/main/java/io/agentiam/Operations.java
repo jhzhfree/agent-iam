@@ -14,6 +14,24 @@ public class Operations {
     private final Api api;
     Operations(Api api) { this.api = api; }
 
+    @GetMapping("/overview")
+    Map<String,Object> overview(@AuthenticationPrincipal Jwt admin) {
+        var gateway=HoldReporter.overview(api);
+        var iam=api.db.queryForMap("""
+            SELECT now() AS sampled_at,
+              (SELECT count(*) FROM audit_event WHERE event_type='AUTHENTICATION_DENIED'
+                 AND created_at BETWEEN now()-interval '24 hours' AND now()) AS denied,
+              count(*) FILTER(WHERE state='PENDING' AND expires_at>now()) AS pending,
+              count(*) FILTER(WHERE state='PENDING' AND expires_at>now() AND requested_by<>?) AS actionable,
+              count(*) FILTER(WHERE state='PENDING' AND expires_at>now()
+                AND expires_at<=now()+interval '5 minutes') AS urgent,
+              count(*) FILTER(WHERE state='REVOKED' AND reviewed_at BETWEEN now()-interval '24 hours' AND now()
+                AND (keycloak_sync IS DISTINCT FROM 'OK' OR gateway_receipt='PENDING')) AS sync_issues
+            FROM revocation_review
+            """,admin.getSubject());
+        return Map.of("iam",iam,"gateway",gateway,"gateway_available",!gateway.isEmpty());
+    }
+
     @GetMapping
     List<Map<String,Object>> list(){
         return api.db.queryForList("""

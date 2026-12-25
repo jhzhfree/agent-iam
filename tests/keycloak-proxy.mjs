@@ -73,7 +73,7 @@ import {invokeProxy} from '../sdk/typescript/src/proxy.ts'
 
 const load=name=>JSON.parse(readFileSync(gateway+'/deploy/security/'+name+'.example.json','utf8'))
 const mapping=load('proxy-policy')
-mapping['spiffe://demo.local/iam']={tenant_id:mapping['spiffe://demo.local/analyst'].tenant_id,application_id:'iam',subject:'iam-reporter',iam_reporter:true}
+mapping['spiffe://demo.local/iam']={tenant_id:mapping['spiffe://demo.local/analyst'].tenant_id,application_id:'iam',subject:'iam-reporter',iam_reporter:true,iam_overview:true}
 mapping['spiffe://demo.local/publisher']={...mapping['spiffe://demo.local/reviewer'],subject:'publisher'}
 const analyst=mapping['spiffe://demo.local/analyst']
 analyst.agent_id=agent.id
@@ -742,6 +742,16 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   }
   const revokeRequest=await manage(revokePath,'POST',reference?{reference}:undefined)
   assert.equal(revokeRequest.state,'PENDING')
+  const summary=await manage('operations/overview','GET')
+  assert.equal(summary.gateway_available,true)
+  assert.ok(summary.gateway.total>0)
+  assert.equal(summary.iam.pending,1)
+  assert.equal(summary.iam.actionable,0)
+  if(reference){
+    assert.ok(summary.gateway.sent>0&&summary.gateway.holds>0&&summary.gateway.critical>0)
+    assert.equal(Object.keys(summary.gateway).length,10)
+  }
+  console.log('IAM and mTLS gateway summary counters passed')
   assert.ok((await manage('revocations','GET')).some(r=>r.id===revokeRequest.id&&r.mine&&r.status==='PENDING'))
   await assert.rejects(manage(revokePath,'POST'),/returned 409/)
   const decisionPath='revocations/'+revokeRequest.id+'/approve'

@@ -41,6 +41,33 @@ final class HoldReporter {
             .followRedirects(HttpClient.Redirect.NEVER).build();
     }
 
+    // Aggregate counters only. Do not forward gateway error bodies or arbitrary JSON.
+    static Map<String,Long> overview(Api api) {
+        if(System.getenv("IAM_HOLD_URL")==null) return Map.of();
+        try {
+            var reporter=new HoldReporter();
+            try(var client=reporter.client) {
+                var request=HttpRequest.newBuilder(reporter.endpoint.resolve("/api/v1/security/iam/overview"))
+                    .timeout(Duration.ofSeconds(4)).GET().build();
+                var reply=client.send(request,HttpResponse.BodyHandlers.ofByteArray());
+                if(reply.statusCode()!=200 || reply.body().length>4096) return Map.of();
+                var json=api.json.readTree(reply.body());
+                var counts=new java.util.LinkedHashMap<String,Long>();
+                for(String field:"total critical holds llm mcp agent api sent retry failed".split(" ")) {
+                    var value=json.path(field);
+                    if(!value.isIntegralNumber()||!value.canConvertToLong()||value.longValue()<0) return Map.of();
+                    counts.put(field,value.longValue());
+                }
+                return counts;
+            }
+        } catch(InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch(Exception ignored) {
+            // The IAM queue and protection inventory must remain usable.
+        }
+        return Map.of();
+    }
+
     static void send(Api api,String reference,String status) {
         try {
             var reporter=new HoldReporter();

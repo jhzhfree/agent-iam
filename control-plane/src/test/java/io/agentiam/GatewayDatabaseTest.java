@@ -210,10 +210,15 @@ class GatewayDatabaseTest {
                 db.update("UPDATE revocation_review SET expires_at=now() WHERE id=?",expired);
                 assertThrows(ResponseStatusException.class,()->controller.review(expired,"approve",voter));
                 UUID pending=submit.get();
+                var summary=ops.overview(admin);
+                assertEquals(1L,((Map<?,?>)summary.get("iam")).get("pending"));
+                assertEquals(0L,((Map<?,?>)summary.get("iam")).get("actionable"));
+                assertEquals(1L,((Map<?,?>)ops.overview(voter).get("iam")).get("actionable"));
                 assertEquals("ACTIVE",db.queryForObject("SELECT status FROM enrollment WHERE kc_id='client'",String.class));
                 var revoke=(Map<?,?>)controller.review(pending,"approve",voter);
                 assertThrows(ResponseStatusException.class,()->controller.review(pending,"approve",voter));
                 assertEquals("FAILED",revoke.get("keycloak_sync"));
+                assertEquals(1L,((Map<?,?>)ops.overview(admin).get("iam")).get("sync_issues"));
                 verify(kc).disable("client");
                 denied.run();
                 assertEquals(1,db.queryForObject("SELECT count(*) FROM audit_event WHERE event_type='CREDENTIALS_REVOKED'",Integer.class));
