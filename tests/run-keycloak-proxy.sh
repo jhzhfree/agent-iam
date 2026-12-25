@@ -68,6 +68,10 @@ for i in {1..30}; do docker exec "$pg" pg_isready -U postgres >/dev/null && brea
   export DATABASE_PASSWORD="$db_password"
   export DATABASE_URL="jdbc:postgresql://$db/iam" DATABASE_USER=postgres DEV_HTTP=true
   export SPRING_DATA_REDIS_PORT="${cache##*:}" SERVER_ADDRESS=127.0.0.1
+  export IAM_HOLD_URL=https://127.0.0.1:18443/api/v1/security/iam/revocation
+  export IAM_HOLD_P12="$LAB_DIR/tls/iam.p12" IAM_HOLD_CA="$LAB_DIR/tls/ca.crt"
+  export IAM_HOLD_PASSWORD=$(openssl rand -hex 24)
+  openssl pkcs12 -export -inkey "$LAB_DIR/tls/iam.key" -in "$LAB_DIR/tls/iam.crt" -out "$IAM_HOLD_P12" -passout env:IAM_HOLD_PASSWORD
   exec java -jar "$jar"
 ) >"$LAB_DIR/iam.log" 2>&1 &
 iam_pid=$!

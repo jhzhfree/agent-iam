@@ -1,6 +1,8 @@
 package io.agentiam;
 
 import java.time.Instant;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import java.sql.Timestamp;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -66,16 +68,39 @@ public class GatewayAccess {
 
     record RevocationReference(String reference) {}
 
+    private void validateReference(UUID agent,RevocationReference request) {
+        if(request==null || request.reference()==null ||
+            !request.reference().matches(agent+"/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")) throw Api.bad();
+    }
+
+    @PostMapping("/agents/{agent}/revocation-receipt")
+    Object resend(@PathVariable UUID agent,@RequestBody RevocationReference request,@AuthenticationPrincipal Jwt admin) {
+        validateReference(agent,request);
+        var results=api.db.queryForList("""
+            SELECT event_type FROM audit_event WHERE target=? AND event_type IN ('HOLD_SYNC_OK','HOLD_SYNC_FAILED')
+            """,String.class,request.reference());
+        if(results.size()!=1) throw new ResponseStatusException(HttpStatus.CONFLICT,"RESULT_UNAVAILABLE");
+        String sync=results.getFirst().equals("HOLD_SYNC_OK")?"OK":"FAILED";
+        HoldReporter.send(api,request.reference(),sync);
+        api.audit("HOLD_RECEIPT_RESENT",admin.getSubject(),request.reference());
+        return Map.of("gateway_receipt","OK","keycloak_sync",sync);
+    }
+
     @PostMapping("/agents/{agent}/revoke-credentials")
     Object revoke(@PathVariable UUID agent,@AuthenticationPrincipal Jwt admin,
                   @RequestBody(required=false) RevocationReference request) {
-        // Operator-provided correlation only. Authorization still comes from the IAM admin session.
-        if (request != null && (request.reference()==null ||
-            !request.reference().matches(agent+"/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}"))) {
-            throw Api.bad();
+        if(request!=null) {
+            validateReference(agent,request);
+            HoldReporter.send(api,request.reference(),"CHECK");
         }
         // Commit local revocation first. A provider outage must not restore access.
         Revoked local=api.tx.execute(status -> {
+            if(request!=null) {
+                api.db.queryForObject("SELECT id FROM agent WHERE id=? FOR UPDATE",UUID.class,agent);
+                if(Boolean.TRUE.equals(api.db.queryForObject(
+                    "SELECT EXISTS(SELECT FROM audit_event WHERE event_type='GATEWAY_REVOCATION_REFERENCE' AND target=?)",
+                    Boolean.class,request.reference()))) throw new ResponseStatusException(HttpStatus.CONFLICT,"REFERENCE_USED");
+            }
             if(api.db.update("UPDATE binding SET binding_epoch=gen_random_uuid() WHERE agent_id=?",agent)==0) throw Api.bad();
             int keys=api.db.update("UPDATE api_key SET enabled=false WHERE agent_id=? AND enabled",agent);
             int clients=api.db.update("UPDATE enrollment SET status='REVOKED' WHERE agent_id=? AND status<>'REVOKED'",agent);
@@ -91,7 +116,19 @@ public class GatewayAccess {
             catch(Exception ex) { failed++; }
         }
         if(failed>0) api.audit("CLIENT_DISABLE_FAILED",admin.getSubject(),agent.toString());
-        return Map.of("api_keys",local.keys(),"enrollments",local.enrollments(),
+        String receipt="NONE";
+        if(request!=null) {
+            String sync=failed==0?"OK":"FAILED";
+            api.audit("HOLD_SYNC_"+sync,admin.getSubject(),request.reference());
+            try {
+                HoldReporter.send(api,request.reference(),sync);
+                receipt="OK";
+            } catch(ResponseStatusException unavailable) {
+                receipt="PENDING";
+                api.audit("HOLD_RECEIPT_PENDING",admin.getSubject(),request.reference());
+            }
+        }
+        return Map.of("gateway_receipt",receipt,"api_keys",local.keys(),"enrollments",local.enrollments(),
             "keycloak_sync",failed==0?"OK":"FAILED","failed_clients",failed);
     }
 }

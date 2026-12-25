@@ -33,4 +33,10 @@
 
 在智能体页选择“凭隔离单撤销”，粘贴网关提供的 Agent UUID/隔离记录号/工单号，独立核实目标、工单和跨应用影响后确认。管理接口 POST /api/v1/admin/agents/{agent}/revoke-credentials 可选 JSON 请求体 {"reference":"<Agent UUID>/<隔离记录号>/<工单号>"}。保留原无请求体调用。引用格式错误或 Agent 不一致返回 400。
 
-引用由管理员提供，仅用于关联审计，不证明网关隔离有效。IAM 不查询外部工单或网关。GATEWAY_REVOCATION_REFERENCE 和 CREDENTIALS_REVOKED 在同一本地事务内记录。另行检查 keycloak_sync 和 failed_clients。网关解除隔离不会恢复凭证。
+关联撤权前由 IAM 在线核验网关隔离记录，外部工单仍需独立核对。GATEWAY_REVOCATION_REFERENCE 和 CREDENTIALS_REVOKED 在同一本地事务内记录。另行检查 keycloak_sync 和 failed_clients。网关解除隔离不会恢复凭证。
+
+### 配置网关核验和结果补传
+
+部署前设置 IAM_HOLD_URL（HTTPS 网关地址加 /api/v1/security/iam/revocation）、IAM_HOLD_P12（专用客户端 PKCS12 路径）、IAM_HOLD_PASSWORD（密钥注入）、IAM_HOLD_CA（网关服务端 CA 路径）。网关为证书 SPIFFE URI 配置 iam_reporter=true、tenant_id、application_id 和独立 subject。每个 IAM 实例绑定一个网关租户。未配置时带引用撤权失败，不影响独立撤权。
+
+gateway_receipt 为 PENDING 时，在智能体页选择“补传撤权结果”或 POST /api/v1/admin/agents/{agent}/revocation-receipt，提交相同的 reference。仅补传审计中已记录的同步结果，不重新撤权。OK 表示已送达，NONE 表示无引用。keycloak_sync 为 FAILED 时本地凭证已撤销，仍须处理外部停用故障。若本地撤权后尚无同步记录，先核查客户端状态和审计，不要直接重放撤权。

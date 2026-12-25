@@ -73,6 +73,7 @@ import {invokeProxy} from '../sdk/typescript/src/proxy.ts'
 
 const load=name=>JSON.parse(readFileSync(gateway+'/deploy/security/'+name+'.example.json','utf8'))
 const mapping=load('proxy-policy')
+mapping['spiffe://demo.local/iam']={tenant_id:mapping['spiffe://demo.local/analyst'].tenant_id,application_id:'iam',subject:'iam-reporter',iam_reporter:true}
 mapping['spiffe://demo.local/publisher']={...mapping['spiffe://demo.local/reviewer'],subject:'publisher'}
 const analyst=mapping['spiffe://demo.local/analyst']
 analyst.agent_id=agent.id
@@ -718,9 +719,37 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   console.log('SCIM deactivation, stale update rejection and explicit re-enrollment passed')
   const revokePath='agents/'+agent.id+'/revoke-credentials'
   await assert.rejects(manage(revokePath,'POST',{reference:randomUUID()+'/hold/SEC-45'}),/returned 400/)
+  const incidents=(suffix='',data,who='reviewer')=>new Promise((resolve,reject)=>{
+    const req=request(resource.replace('/proxy','/audit/incidents'+suffix),{
+      method:data?'POST':'GET',ca:tls.ca,cert:readFileSync(tlsDir+who+'.crt'),key:readFileSync(tlsDir+who+'.key'),
+      headers:{'Content-Type':'application/json','X-Security-Request':'1'}},res=>{
+        let body=''
+        res.on('data',chunk=>body+=chunk)
+        res.on('end',()=>res.statusCode===200?resolve(JSON.parse(body)):reject(Error('Incident HTTP '+res.statusCode)))
+      })
+    req.on('error',reject)
+    req.end(JSON.stringify(data))
+  })
+  await assert.rejects(incidents('',undefined,'iam'),/HTTP 403/)
+  if(reference){
+    await assert.rejects(manage(revokePath,'POST',{reference}),/returned 409/)
+    const incident=(await incidents()).items.find(e=>e.agent===agent.id&&!e.ticket&&e.reason==='INJECTION')
+    assert.ok(incident)
+    await incidents('/link',{id:incident.id,ticket:'SEC-4701'})
+    const hold=await incidents('/response',{id:incident.id,action:'hold'})
+    reference=[agent.id,hold.id,'SEC-4701'].join('/')
+    await assert.rejects(manage(revokePath,'POST',{reference:reference+'X'}),/returned 409/)
+  }
   const revoked=await manage(revokePath,'POST',reference?{reference}:undefined)
   if(reference){
+    assert.equal(revoked.gateway_receipt,'OK')
+    assert.equal((await incidents()).items.find(e=>e.ticket==='SEC-4701').iam_status,'OK')
+    await assert.rejects(manage(revokePath,'POST',{reference}),/returned 409/)
+    const resent=await manage('agents/'+agent.id+'/revocation-receipt','POST',{reference})
+    assert.equal(resent.gateway_receipt,'OK')
     const audit=await manage('audit','GET')
+    assert.equal(audit.filter(e=>e.event_type==='GATEWAY_REVOCATION_REFERENCE'&&e.target===reference).length,1)
+    console.log('Online hold verification, mTLS isolation, revocation receipt and replay checks passed')
     assert.ok(audit.some(e=>e.event_type==='GATEWAY_REVOCATION_REFERENCE'&&e.target===reference))
     console.log('Risk threshold and IAM revocation reference passed')
   }
