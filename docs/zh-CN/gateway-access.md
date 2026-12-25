@@ -21,7 +21,7 @@
 | GET | /applications/{app}/gateway-access | 列出路由策略、认证模式与版本 |
 | PUT | /applications/{app}/gateway-access/{scope} | `{"enabled":true,"require_dpop":true}` |
 | PUT | /agents/{agent}/bindings/{app}/lease | `{"valid_until":"2030-01-01T00:00:00Z"}` |
-| POST | /agents/{agent}/revoke-credentials | 返回本地撤销计数、keycloak_sync 与 failed_clients |
+| POST | /agents/{agent}/revoke-credentials | 提交审批，返回 id 和 PENDING，见[撤权审批](revocations.md) |
 
 网关通过 X-App-Id、X-App-Secret 调用 POST /api/v1/verify，在原请求体增加 gateway_scope。格式为 proxy:类型:别名，类型限定 llm、mcp、agent。别名 1 至 63 个小写字母、数字、下划线或短横线，以字母开头。权限精确匹配，无通配符。授权结果返回 active、app_id、agent_id、local_subject、gateway_scope、revision、binding_epoch、credential_id、auth_method。校验方必须主动提供 gateway_scope 并核对所有绑定字段。普通身份校验成功不能代替此检查。
 
@@ -31,7 +31,7 @@
 
 ### 网关隔离引用与凭证撤权
 
-在智能体页选择“凭隔离单撤销”，粘贴网关提供的 Agent UUID/隔离记录号/工单号，独立核实目标、工单和跨应用影响后确认。管理接口 POST /api/v1/admin/agents/{agent}/revoke-credentials 可选 JSON 请求体 {"reference":"<Agent UUID>/<隔离记录号>/<工单号>"}。保留原无请求体调用。引用格式错误或 Agent 不一致返回 400。
+在智能体页选择“凭隔离单申请”，粘贴网关提供的 Agent UUID/隔离记录号/工单号，独立核实目标、工单和跨应用影响后提交，由另一管理员审批。管理接口 POST /api/v1/admin/agents/{agent}/revoke-credentials 可选 JSON 请求体 {"reference":"<Agent UUID>/<隔离记录号>/<工单号>"}。保留原无请求体调用。引用格式错误或 Agent 不一致返回 400。
 
 关联撤权前由 IAM 在线核验网关隔离记录，外部工单仍需独立核对。GATEWAY_REVOCATION_REFERENCE 和 CREDENTIALS_REVOKED 在同一本地事务内记录。另行检查 keycloak_sync 和 failed_clients。网关解除隔离不会恢复凭证。
 

@@ -82,6 +82,7 @@ public class GatewayAccess {
         if(results.size()!=1) throw new ResponseStatusException(HttpStatus.CONFLICT,"RESULT_UNAVAILABLE");
         String sync=results.getFirst().equals("HOLD_SYNC_OK")?"OK":"FAILED";
         HoldReporter.send(api,request.reference(),sync);
+        api.db.update("UPDATE revocation_review SET gateway_receipt='OK' WHERE reference=? AND state='REVOKED'",request.reference());
         api.audit("HOLD_RECEIPT_RESENT",admin.getSubject(),request.reference());
         return Map.of("gateway_receipt","OK","keycloak_sync",sync);
     }
@@ -93,14 +94,71 @@ public class GatewayAccess {
             validateReference(agent,request);
             HoldReporter.send(api,request.reference(),"CHECK");
         }
-        // Commit local revocation first. A provider outage must not restore access.
-        Revoked local=api.tx.execute(status -> {
-            if(request!=null) {
-                api.db.queryForObject("SELECT id FROM agent WHERE id=? FOR UPDATE",UUID.class,agent);
-                if(Boolean.TRUE.equals(api.db.queryForObject(
-                    "SELECT EXISTS(SELECT FROM audit_event WHERE event_type='GATEWAY_REVOCATION_REFERENCE' AND target=?)",
-                    Boolean.class,request.reference()))) throw new ResponseStatusException(HttpStatus.CONFLICT,"REFERENCE_USED");
-            }
+        return api.tx.execute(tx -> {
+            if(api.db.queryForList("SELECT id FROM agent WHERE id=? FOR UPDATE",UUID.class,agent).isEmpty()) throw Api.bad();
+            api.db.update("""
+                UPDATE revocation_review SET state='EXPIRED'
+                WHERE agent_id=? AND state='PENDING' AND expires_at<=clock_timestamp()
+                """,agent);
+            UUID id=UUID.randomUUID();
+            int created=api.db.update("""
+                INSERT INTO revocation_review(id,agent_id,requested_by,reference)
+                VALUES(?,?,?,?) ON CONFLICT DO NOTHING
+                """,id,agent,admin.getSubject(),request==null?null:request.reference());
+            if(created!=1) throw conflict();
+            api.audit("REVOCATION_REQUESTED",admin.getSubject(),id.toString());
+            return Map.of("id",id,"state","PENDING");
+        });
+    }
+
+    private static ResponseStatusException conflict() {
+        return new ResponseStatusException(HttpStatus.CONFLICT,"REVIEW_UNAVAILABLE");
+    }
+
+    @GetMapping("/revocations")
+    Object reviews(@AuthenticationPrincipal Jwt admin) {
+        return api.db.queryForList("""
+            SELECT r.id,r.agent_id,a.name,r.reference,r.requested_by,r.reviewed_by,r.created_at,
+                   r.expires_at,r.reviewed_at,r.keycloak_sync,r.gateway_receipt,r.requested_by=? AS mine,
+                   CASE WHEN r.state='PENDING' AND r.expires_at<=now() THEN 'EXPIRED' ELSE r.state END AS status
+            FROM revocation_review r JOIN agent a ON a.id=r.agent_id
+            ORDER BY (r.state='PENDING' AND r.expires_at>now()) DESC, r.created_at DESC LIMIT 200
+            """,admin.getSubject());
+    }
+
+    record Pending(UUID agent,String reference,String requester) {}
+
+    @PostMapping("/revocations/{id}/{action}")
+    Object review(@PathVariable UUID id,@PathVariable String action,@AuthenticationPrincipal Jwt admin) {
+        String state=switch(action) {
+            case "approve" -> "REVOKED";
+            case "reject" -> "REJECTED";
+            case "cancel" -> "CANCELLED";
+            default -> throw Api.bad();
+        };
+        Pending item=api.db.query("""
+            SELECT agent_id,reference,requested_by FROM revocation_review
+            WHERE id=? AND state='PENDING' AND expires_at>clock_timestamp()
+            """,(rs,i)->new Pending(rs.getObject(1,UUID.class),rs.getString(2),rs.getString(3)),id)
+            .stream().findFirst().orElseThrow(GatewayAccess::conflict);
+        if(item.requester().equals(admin.getSubject())!=action.equals("cancel"))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,"INDEPENDENT_REVIEW_REQUIRED");
+        UUID agent=item.agent();
+        RevocationReference request=item.reference()==null?null:new RevocationReference(item.reference());
+        boolean approve=action.equals("approve");
+        if(approve && request!=null) HoldReporter.send(api,request.reference(),"CHECK");
+        // The conditional transition and all local credential changes commit together.
+        Revoked local=api.tx.execute(tx -> {
+            api.db.queryForObject("SELECT id FROM agent WHERE id=? FOR UPDATE",UUID.class,agent);
+            if(api.db.update("""
+                UPDATE revocation_review SET state=?,reviewed_by=?,reviewed_at=clock_timestamp()
+                WHERE id=? AND state='PENDING' AND expires_at>clock_timestamp()
+                """,state,admin.getSubject(),id)!=1) throw conflict();
+            api.audit("REVOCATION_"+state,admin.getSubject(),id.toString());
+            if(!approve) return null;
+            if(request!=null && Boolean.TRUE.equals(api.db.queryForObject(
+                "SELECT EXISTS(SELECT FROM audit_event WHERE event_type='GATEWAY_REVOCATION_REFERENCE' AND target=?)",
+                Boolean.class,request.reference()))) throw conflict();
             if(api.db.update("UPDATE binding SET binding_epoch=gen_random_uuid() WHERE agent_id=?",agent)==0) throw Api.bad();
             int keys=api.db.update("UPDATE api_key SET enabled=false WHERE agent_id=? AND enabled",agent);
             int clients=api.db.update("UPDATE enrollment SET status='REVOKED' WHERE agent_id=? AND status<>'REVOKED'",agent);
@@ -110,9 +168,10 @@ public class GatewayAccess {
                 "SELECT DISTINCT kc_id FROM enrollment WHERE agent_id=? AND status='REVOKED' AND kc_id IS NOT NULL",
                 String.class,agent));
         });
+        if(!approve) return Map.of("state",state);
         int failed=0;
-        for (String id : local.clients()) {
-            try { api.kc.disable(id); }
+        for (String clientId : local.clients()) {
+            try { api.kc.disable(clientId); }
             catch(Exception ex) { failed++; }
         }
         if(failed>0) api.audit("CLIENT_DISABLE_FAILED",admin.getSubject(),agent.toString());
@@ -128,7 +187,10 @@ public class GatewayAccess {
                 api.audit("HOLD_RECEIPT_PENDING",admin.getSubject(),request.reference());
             }
         }
-        return Map.of("gateway_receipt",receipt,"api_keys",local.keys(),"enrollments",local.enrollments(),
+        api.db.update("""
+            UPDATE revocation_review SET keycloak_sync=?,gateway_receipt=coalesce(gateway_receipt,?) WHERE id=?
+            """,failed==0?"OK":"FAILED",receipt,id);
+        return Map.of("state",state,"gateway_receipt",receipt,"api_keys",local.keys(),"enrollments",local.enrollments(),
             "keycloak_sync",failed==0?"OK":"FAILED","failed_clients",failed);
     }
 }

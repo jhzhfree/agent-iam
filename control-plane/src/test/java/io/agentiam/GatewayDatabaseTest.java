@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -196,7 +196,23 @@ class GatewayDatabaseTest {
                 doThrow(new IllegalStateException()).when(kc).disable("client");
                 assertThrows(ResponseStatusException.class,()->controller.revoke(agent,admin,
                     new GatewayAccess.RevocationReference(UUID.randomUUID()+"/hold1/SEC-45")));
-                var revoke=(Map<?,?>)controller.revoke(agent,admin,null);
+                var voter=Jwt.withTokenValue("second").header("alg","RS256").subject("second").build();
+                java.util.function.Supplier<UUID> submit=()->(UUID)((Map<?,?>)controller.revoke(agent,admin,null)).get("id");
+                UUID cancelled=submit.get();
+                assertThrows(ResponseStatusException.class,submit::get);
+                assertThrows(ResponseStatusException.class,()->controller.review(cancelled,"approve",admin));
+                assertThrows(ResponseStatusException.class,()->controller.review(cancelled,"cancel",voter));
+                controller.review(cancelled,"cancel",admin);
+                UUID rejected=submit.get();
+                controller.review(rejected,"reject",voter);
+                assertThrows(ResponseStatusException.class,()->controller.review(rejected,"approve",voter));
+                UUID expired=submit.get();
+                db.update("UPDATE revocation_review SET expires_at=now() WHERE id=?",expired);
+                assertThrows(ResponseStatusException.class,()->controller.review(expired,"approve",voter));
+                UUID pending=submit.get();
+                assertEquals("ACTIVE",db.queryForObject("SELECT status FROM enrollment WHERE kc_id='client'",String.class));
+                var revoke=(Map<?,?>)controller.review(pending,"approve",voter);
+                assertThrows(ResponseStatusException.class,()->controller.review(pending,"approve",voter));
                 assertEquals("FAILED",revoke.get("keycloak_sync"));
                 verify(kc).disable("client");
                 denied.run();

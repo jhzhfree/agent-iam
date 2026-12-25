@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V4.8 跨应用撤权双人审批与运营队列](docs/zh-CN/revocations.md)
 - [V4.1 资产关系图、审计时间线与多实例采集](docs/zh-CN/route-graph.md)
 - [V4.0 治理运营中心与整改工单](docs/zh-CN/operations.md)
 - [V3.9 Octop 工作流关系核对与整改](docs/zh-CN/workflow-inventory.md)

@@ -740,7 +740,19 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
     reference=[agent.id,hold.id,'SEC-4701'].join('/')
     await assert.rejects(manage(revokePath,'POST',{reference:reference+'X'}),/returned 409/)
   }
-  const revoked=await manage(revokePath,'POST',reference?{reference}:undefined)
+  const revokeRequest=await manage(revokePath,'POST',reference?{reference}:undefined)
+  assert.equal(revokeRequest.state,'PENDING')
+  assert.ok((await manage('revocations','GET')).some(r=>r.id===revokeRequest.id&&r.mine&&r.status==='PENDING'))
+  await assert.rejects(manage(revokePath,'POST'),/returned 409/)
+  const decisionPath='revocations/'+revokeRequest.id+'/approve'
+  await assert.rejects(manage(decisionPath,'POST'),/returned 403/)
+  const voteRevoke=()=>fetch(base+'/api/v1/admin/'+decisionPath,{method:'POST',headers:{Authorization:'Bearer '+reviewer}})
+  const ballot=await voteRevoke()
+  assert.equal(ballot.status,200)
+  const revoked=await ballot.json()
+  assert.equal(revoked.state,'REVOKED')
+  assert.equal((await voteRevoke()).status,409)
+  console.log('Independent revocation review, duplicate prevention and replay checks passed')
   if(reference){
     assert.equal(revoked.gateway_receipt,'OK')
     assert.equal((await incidents()).items.find(e=>e.ticket==='SEC-4701').iam_status,'OK')
