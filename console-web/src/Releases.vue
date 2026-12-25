@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Fleet from './Fleet.vue'
 import {ref,computed} from 'vue'
 import {useI18n} from 'vue-i18n'
 const {t}=useI18n()
@@ -21,6 +22,13 @@ async function sync(action='',body?:unknown){
  }catch{error.value=true}
  finally{busy.value=false}
 }
+const ticketInput=ref<HTMLInputElement>()
+function prepareRollback(r:Change){
+ mode.value=r.old_mode
+ hash.value=r.old_hash
+ ticket.value=''
+ ticketInput.value?.focus()
+}
 function propose(){
  sync('new',{scope:scope.value,agent_id:props.binding.agent_id,revision:current.value?.revision,execution_mode:mode.value,route_hash:hash.value,reference:ticket.value,bypass_risk:false})
 }
@@ -36,12 +44,13 @@ function decide(r:Change,action:string){
  <button @click="sync()">{{t('refresh')}}</button>
  <p v-if="error" role="alert">{{t('relError')}}</p>
  <template v-if="current && history">
+ <Fleet :api="api" :revision="current.revision" :path="'applications/'+binding.app_id+'/coverage/fleet?agent='+binding.agent_id+'&scope='+encodeURIComponent(scope)"/>
  <article><b>v{{current.revision}} · {{t('ob_'+current.execution_mode)}} · {{t(current.managed?'relManaged':'relLegacy')}}</b>
  <strong v-if="current.bypass_risk"> BYPASS</strong><code>{{current.route_hash||'—'}}</code></article>
  <form v-if="!pending" @submit.prevent="propose">
  <select required :aria-label="t('mode')" v-model="mode"><option value="">{{t('mode')}}</option><option v-for="m in ['autonomous','on_behalf_of']" :key="m" :value="m">{{t('ob_'+m)}}</option></select>
  <input required v-model.trim="hash" placeholder="SHA-256" aria-label="SHA-256" pattern="[a-f0-9]{64}">
- <input required v-model.trim="ticket" :placeholder="t('relTicket')" :aria-label="t('relTicket')" pattern="[a-zA-Z0-9_.:\-]{1,128}">
+ <input ref="ticketInput" required v-model.trim="ticket" :placeholder="t('relTicket')" :aria-label="t('relTicket')" pattern="[a-zA-Z0-9_.:\-]{1,128}">
  <button>{{t('relSubmit')}}</button>
  </form>
  <article v-for="r in history.items" :key="r.id">
@@ -54,7 +63,7 @@ function decide(r:Change,action:string){
  <template v-else><button :disabled="r.base_revision!==current.revision" @click="decide(r,'approve')">{{t('relapprove')}}</button>
  <button @click="decide(r,'reject')">{{t('relreject')}}</button></template>
  </template>
- <button v-if="r.state==='APPROVED'&&r.old_hash&&!pending" @click="mode=r.old_mode;hash=r.old_hash;ticket=''">{{t('relUndo')}}</button>
+ <button v-if="r.state==='APPROVED'&&r.old_hash&&!pending" @click="prepareRollback(r)">{{t('relUndo')}}</button>
  </article>
  </template>
  </fieldset>

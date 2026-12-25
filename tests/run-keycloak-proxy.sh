@@ -3,6 +3,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
+node --check tests/keycloak-proxy.mjs
 export GATEWAY_DIR="${GATEWAY_DIR:-$(cd ../ai-governance-gateway && pwd)}"
 export CHROMIUM="${CHROMIUM:-$(command -v chromium)}"
 test -f "$GATEWAY_DIR/web/node_modules/playwright/index.mjs"
@@ -10,6 +11,8 @@ jar=control-plane/target/control-plane-0.1.0-alpha.1.jar
 test -f "$jar" || { echo "Run mvn package under control-plane first"; exit 1; }
 export LAB_DIR
 LAB_DIR=$(mktemp -d "${TMPDIR:-/tmp}/iam-e2e.XXXXXXXX")
+export IAM_FLEET_DIR="$LAB_DIR/fleet"
+mkdir "$IAM_FLEET_DIR"
 tag="iam-e2e-${LAB_DIR##*.}"
 containers=()
 cleanup(){

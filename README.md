@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V5.3 实例同步看板与故障处置](docs/zh-CN/fleet.md)
 - [V5.1 业务路由发布、复核与回滚](docs/zh-CN/releases.md)
 - [V5.0 业务接入向导与试点验收](docs/zh-CN/onboarding.md)
 - [V4.9 企业安全运营首页与汇总权限](docs/zh-CN/security-overview.md)

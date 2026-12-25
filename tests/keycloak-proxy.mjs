@@ -541,6 +541,16 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   const changes=await manage(releases+'?agent='+agent.id+'&scope='+order.scope,'GET')
   assert.equal(changes.items[0].state,'WITHDRAWN')
   assert.equal(changes.baseline.revision,1)
+  const fleetPath=coverage+'/fleet?agent='+agent.id+'&scope='+order.scope
+  const snapshotFile=dir+'/fleet/'+app.id+'_'+agent.id+'_'+order.scope.replaceAll(':','-')+'.json'
+  const sampled=Math.floor(Date.now()/1000)
+  const fleetReport={app:app.id,agent:agent.id,scope:order.scope,sampled,pending:false,
+    nodes:[{name:'east',actual:order.route_hash,ack:sampled,status:'READY'}]}
+  writeFileSync(snapshotFile,JSON.stringify(fleetReport))
+  assert.equal((await manage(fleetPath,'GET')).matched,1)
+  writeFileSync(snapshotFile,JSON.stringify({...fleetReport,agent:randomUUID()}))
+  assert.equal((await manage(fleetPath,'GET')).state,'INVALID')
+  console.log('Fleet snapshot baseline and cross-agent rejection passed')
   console.log('Release self-approval blocked and withdrawal preserved baseline')
   assert.equal(await statusOfOrder(),'MISSING')
   await assert.rejects(manage(coverage,'PUT',baseline),/returned 409/)
