@@ -414,5 +414,22 @@
   "covHASH": "Hash mismatch",
   "covPENDING": "Pending review",
   "covEXPIRED": "Expired evidence",
-  "covVERIFIED": "Verified evidence"
+  "covVERIFIED": "Verified evidence",
+  "relTitle": "Route releases",
+  "relHelp": "Approval updates this agent’s required baseline and expires prior evidence. Verify again before use.",
+  "relPick": "Select a registered route",
+  "relConfirm": "Confirm",
+  "relManaged": "Dual review",
+  "relLegacy": "Direct edits enabled",
+  "relTicket": "Change ticket",
+  "relError": "Check access and refresh the baseline before retrying.",
+  "relSubmit": "Request review",
+  "relapprove": "Approve release",
+  "relreject": "Reject",
+  "relwithdraw": "Withdraw",
+  "relUndo": "Prepare rollback",
+  "relPENDING": "Pending",
+  "relWITHDRAWN": "Withdrawn",
+  "relAPPROVED": "Approved",
+  "relREJECTED": "Rejected"
 }

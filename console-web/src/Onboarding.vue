@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import Releases from './Releases.vue'
 import {computed,ref,onMounted} from 'vue'
 import {useI18n} from 'vue-i18n'
-const props=defineProps<{api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
+const props=defineProps<{actor?:string,api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
 defineEmits<{inspect:[id:string],bindings:[]}>()
 const {t}=useI18n()
 type Pair={app_id:string,agent_id:string,application:string,agent:string}
@@ -123,6 +124,7 @@ async function download(){
   <p>{{t('obDraft')}}</p><code>go run ./cmd/register-tools &lt; business-tools.json &gt; bundle.json</code>
   <div class="ob-bar"><button :disabled="busy" @click="step=2">{{t('obBack')}}</button><button @click="$emit('inspect',binding.app_id)">{{t('obInspect')}}</button><button id="obExport" class="primary" :disabled="busy" @click="download">{{t('obExport')}}</button></div>
  </section>
+ <Releases v-if="binding && step===1" :key="selection" :binding="binding" :api="api" :actor="actor"/>
  <p role="alert" v-if="error">{{error}}</p>
 </div>
 </template>

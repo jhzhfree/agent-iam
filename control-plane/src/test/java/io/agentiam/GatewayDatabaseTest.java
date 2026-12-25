@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -201,6 +201,21 @@ class GatewayDatabaseTest {
                 assertThrows(ResponseStatusException.class,check::run);
                 coverage.save(app,new Coverage.Entry(agent,scope,"autonomous","a".repeat(64),false,"REF",7L),admin);
                 assertEquals("EXPIRED",finding.get());
+                var staleBaseline=new Coverage.Entry(agent,scope,"autonomous","b".repeat(64),false,"OLD",7L);
+                assertThrows(ResponseStatusException.class,()->coverage.propose(app,staleBaseline,admin));
+                var change=new Coverage.Entry(agent,scope,"autonomous","b".repeat(64),false,"NEW",8L);
+                var release=(UUID)((Map<?,?>)coverage.propose(app,change,admin)).get("id");
+                assertThrows(ResponseStatusException.class,()->coverage.propose(app,change,admin));
+                assertThrows(ResponseStatusException.class,()->coverage.decide(app,release,"approve",admin));
+                coverage.decide(app,release,"approve",reviewer);
+                assertEquals("HASH",finding.get());
+                assertThrows(ResponseStatusException.class,()->coverage.decide(app,release,"approve",reviewer));
+                var back=new Coverage.Entry(agent,scope,"autonomous","a".repeat(64),false,"BACK",9L);
+                assertThrows(ResponseStatusException.class,()->coverage.save(app,back,admin));
+                var undo=(UUID)((Map<?,?>)coverage.propose(app,back,admin)).get("id");
+                coverage.decide(app,undo,"approve",reviewer);
+                assertEquals("EXPIRED",finding.get());
+                assertEquals(2,((List<?>)((Map<?,?>)coverage.history(app,agent,scope)).get("items")).size());
                 db.update("INSERT INTO enrollment(id,agent_id,app_id,code_hash,binding_epoch,expires_at,status,kc_id) VALUES(?,?,?,'fixture',?,now(),'ACTIVE','client')",UUID.randomUUID(),agent,app,UUID.randomUUID());
                 doThrow(new IllegalStateException()).when(kc).disable("client");
                 assertThrows(ResponseStatusException.class,()->controller.revoke(agent,admin,

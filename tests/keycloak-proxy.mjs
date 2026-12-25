@@ -534,6 +534,14 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
     route_hash:order.route_hash,reference:'LAB-002',revision:0,bypass_risk:false}
   const statusOfOrder=async()=> (await manage(coverage,'GET')).items.find(r=>r.scope===order.scope).finding
   await manage(coverage,'PUT',baseline)
+  const releases=coverage+'/releases'
+  const proposed=await manage(releases,'POST',{...baseline,revision:1,route_hash:'b'.repeat(64)})
+  await assert.rejects(manage(releases+'/'+proposed.id+'/approve','POST',{}))
+  await manage(releases+'/'+proposed.id+'/withdraw','POST',{})
+  const changes=await manage(releases+'?agent='+agent.id+'&scope='+order.scope,'GET')
+  assert.equal(changes.items[0].state,'WITHDRAWN')
+  assert.equal(changes.baseline.revision,1)
+  console.log('Release self-approval blocked and withdrawal preserved baseline')
   assert.equal(await statusOfOrder(),'MISSING')
   await assert.rejects(manage(coverage,'PUT',baseline),/returned 409/)
   const registration=await manage('execution/scopes','POST',{agent_id:agent.id,app_id:app.id,scope:order.scope,

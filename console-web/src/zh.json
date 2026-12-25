@@ -414,5 +414,22 @@
   "covHASH": "路由指纹不符",
   "covPENDING": "待独立复核",
   "covEXPIRED": "证据过期",
-  "covVERIFIED": "证据已验证"
+  "covVERIFIED": "证据已验证",
+  "relTitle": "路由发布中心",
+  "relHelp": "批准后仅更新当前智能体的强制基线，旧证据立即失效。重新验证后才能调用。",
+  "relPick": "选择已登记的强制路由",
+  "relConfirm": "确认操作",
+  "relManaged": "双人复核",
+  "relLegacy": "尚未纳入双人发布",
+  "relTicket": "变更单号",
+  "relError": "请检查权限并刷新基线后重试。",
+  "relSubmit": "提交复核",
+  "relapprove": "批准发布",
+  "relreject": "驳回",
+  "relwithdraw": "撤回",
+  "relUndo": "填入回滚版本",
+  "relPENDING": "待复核",
+  "relWITHDRAWN": "已撤回",
+  "relAPPROVED": "已批准",
+  "relREJECTED": "已驳回"
 }
