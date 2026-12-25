@@ -50,6 +50,13 @@ class GatewayDatabaseTest {
                 api.bind(agent,app,Map.of("local_subject","alice","scopes",scope),admin);
                 var setup=new Operations(api);
                 assertEquals(1,setup.workloads().size());
+                var assets=new Assets(api);
+                var unlisted=assets.list("chat","llm",true,1);
+                assertEquals(1L,unlisted.get("total"));
+                assertTrue(unlisted.get("items").toString().contains("UNLISTED"));
+                assertFalse(unlisted.toString().contains("alice"));
+                assertEquals(0L,assets.list("%","",false,1).get("total"));
+                assertThrows(ResponseStatusException.class,()->assets.list("","",false,0));
                 var draft=setup.onboarding(app,agent);
                 assertEquals(Set.of(scope),draft.get("scopes"));
                 assertFalse(draft.containsKey("binding_epoch"));
@@ -160,6 +167,12 @@ class GatewayDatabaseTest {
                 ops.update(close,reviewer);
                 assertEquals("DONE",ops.list().getFirst().get("state"));
                 assertEquals(1L,coverage.report(app).get("verified"));
+                var inventory=assets.list("","",false,1);
+                var stats=(Map<?,?>)inventory.get("summary");
+                assertEquals(1L,stats.get("verified"));
+                assertEquals(1L,stats.get("required"));
+                assertEquals(2L,assets.list(agent.toString(),"llm",false,1).get("total"));
+                assertEquals(1L,assets.list(app.toString(),"llm",false,1).get("total"));
                 check.run();
                 assertEquals(id,reply.get("protection_id"));
                 var history=ops.history(app,agent,scope);

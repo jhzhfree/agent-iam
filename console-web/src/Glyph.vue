@@ -1,6 +1,7 @@
 <script setup lang="ts">
 defineProps<{name:string}>()
 const paths:Record<string,string>={
+ assets:'M12 2 2 7l10 5 10-5z M2 12l10 5 10-5 M2 17l10 5 10-5',
  revocations:'M5 4h14v17H5z M9 2h6v4H9z M8 13l3 3 5-6',
  onboarding:'M9 5h12v14H9 M3 12h12 M11 8l4 4-4 4',
  operations:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
