@@ -48,6 +48,15 @@ class GatewayDatabaseTest {
                 db.update("INSERT INTO agent(id,name,mode) VALUES (?,'bot','BOTH')",agent);
                 db.update("INSERT INTO application(id,name,resource,mode,verifier_hash) VALUES (?,'proxy',?,'BOTH',?)",app,audience,api.digest(secret));
                 api.bind(agent,app,Map.of("local_subject","alice","scopes",scope),admin);
+                var setup=new Operations(api);
+                assertEquals(1,setup.workloads().size());
+                var draft=setup.onboarding(app,agent);
+                assertEquals(Set.of(scope),draft.get("scopes"));
+                assertFalse(draft.containsKey("binding_epoch"));
+                db.update("UPDATE binding SET valid_until=now() WHERE agent_id=?",agent);
+                assertTrue(setup.workloads().isEmpty());
+                assertThrows(ResponseStatusException.class,()->setup.onboarding(app,agent));
+                db.update("UPDATE binding SET valid_until=NULL WHERE agent_id=?",agent);
                 var issue=Map.<String,Object>of("agent_id",agent.toString(),"app_id",app.toString(),"scopes",scope);
                 var request=new HashMap<String,Object>(Map.of("method","POST","uri",audience,"gateway_scope",scope,"scheme","Bearer","execution_mode","autonomous","execution_id","fixture","route_hash","a".repeat(64),"mandatory",false));
                 Runnable rotate=()->request.put("token",((Map<?,?>)api.createKey(issue,admin)).get("api_key"));

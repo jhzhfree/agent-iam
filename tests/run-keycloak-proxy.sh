@@ -22,7 +22,7 @@ mkdir "$LAB_DIR/deploy"
 cp deploy/init.py "$LAB_DIR/deploy/"
 DIRECTORY_SYNC_SOURCE=lab python3 "$LAB_DIR/deploy/init.py" >/dev/null
 "$GATEWAY_DIR/deploy/security/dev-certs.sh" "$LAB_DIR/tls" >/dev/null 2>&1
-(cd "$GATEWAY_DIR" && go build -o "$LAB_DIR/guardrails" ./cmd/guardrails)
+(cd "$GATEWAY_DIR" && go build -o "$LAB_DIR/guardrails" ./cmd/guardrails && go build -o "$LAB_DIR/register-tools" ./cmd/register-tools)
 python3 - <<'PY'
 import socket,json,os,pathlib
 realm=pathlib.Path(os.environ["LAB_DIR"])/"deploy/generated/management-realm.json"

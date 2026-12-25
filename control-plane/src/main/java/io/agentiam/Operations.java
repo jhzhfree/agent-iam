@@ -14,6 +14,36 @@ public class Operations {
     private final Api api;
     Operations(Api api) { this.api = api; }
 
+    @GetMapping("/workloads")
+    List<Map<String,Object>> workloads() {
+        return api.db.queryForList("""
+            SELECT b.agent_id,b.app_id,a.name AS application,g.name AS agent
+            FROM binding b JOIN agent g ON g.id=b.agent_id JOIN application a ON a.id=b.app_id
+            WHERE b.enabled AND a.enabled AND g.enabled AND (b.valid_until IS NULL OR b.valid_until>now())
+            ORDER BY a.name,g.name,b.app_id,b.agent_id
+            """);
+    }
+
+    // Use the same DPoP and directory/group restrictions as protection registration.
+    // Return a minimal projection, never raw grant data, keys or binding epochs.
+    @GetMapping("/onboarding")
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    Map<String,Object> onboarding(@RequestParam UUID app,@RequestParam UUID agent) {
+        var grant=api.grant(agent,app,"DPOP");
+        var scopes=new TreeSet<>(Api.scopeSet(Api.str(grant,"scopes")));
+        scopes.removeIf(scope->!GatewayAccess.ROUTE.matcher(scope).matches());
+        var routes=api.db.queryForList("""
+            SELECT g.scope,g.enabled,g.require_dpop,c.required,c.finding,c.expected_mode
+            FROM gateway_access g LEFT JOIN route_coverage c
+              ON c.app_id=g.app_id AND c.agent_id=? AND c.scope=g.scope
+            WHERE g.app_id=? ORDER BY g.scope
+            """,agent,app);
+        routes.removeIf(row->!scopes.contains(row.get("scope")));
+        return Map.of("app_id",app,"agent_id",agent,"local_subject",grant.get("local_subject"),
+            "audience",grant.get("resource"),"owner_linked",grant.get("owner_id")!=null,
+            "scopes",scopes,"routes",routes);
+    }
+
     @GetMapping("/overview")
     Map<String,Object> overview(@AuthenticationPrincipal Jwt admin) {
         var gateway=HoldReporter.overview(api);

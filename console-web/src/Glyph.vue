@@ -2,6 +2,7 @@
 defineProps<{name:string}>()
 const paths:Record<string,string>={
  revocations:'M5 4h14v17H5z M9 2h6v4H9z M8 13l3 3 5-6',
+ onboarding:'M9 5h12v14H9 M3 12h12 M11 8l4 4-4 4',
  operations:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  agents:'M4 7h16v13H4z M12 3v4 M8 12v2 M16 12v2 M1 12v4 M23 12v4',
  applications:'M3 4h18v16H3z M3 9h18 M7 6.5h1',
