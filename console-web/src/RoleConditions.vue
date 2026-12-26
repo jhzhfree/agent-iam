@@ -5,10 +5,25 @@ type Role={id:string,name:string,revision:number,required_department?:string,pos
 type Position={id:string,display_name:string,external_id:string,revision:number}
 const props=defineProps<{base:string,role:Role,api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
 const emit=defineEmits<{saved:[],close:[]}>()
-const {t}=useI18n()
+const {t,locale}=useI18n()
+type Entry={id:string,revision:number,requester:string,completed_at:string,created_at:string,decided_by?:string,
+ outcome:string,prior_department?:string,prior_position?:string,department?:string,position_id?:string,baseline_known:boolean}
+const history=ref<Entry[]>([])
+const showHistory=ref(false),historyError=ref(false),loadingHistory=ref(false)
+const dateTime=(date:string)=>new Date(date).toLocaleString(locale.value)
+const condition=(department?:string,position?:string)=>[department||t('rcAny'),position||t('rcAny')].join(' / ')
+async function toggleHistory(){
+ showHistory.value=!showHistory.value
+ if(!showHistory.value)return
+ loadingHistory.value=true
+ historyError.value=false
+ try{history.value=await props.api(path+'/conditions/history')}
+ catch{historyError.value=true}
+ finally{loadingHistory.value=false}
+}
 const dept=ref(props.role.required_department||''),job=ref(props.role.position_group_id||'')
 const positions=ref<Position[]>([]),rows=ref<{agent_id:string,name:string,eligibility:string,review_id?:string,proposed?:string}[]>([])
-const pending=ref<{id:string,requester:string,mine:boolean,revision:number,department?:string,position_id?:string,position_revision?:number}>()
+const pending=ref<{id:string,expires_at:string,requester:string,mine:boolean,revision:number,department?:string,position_id?:string,position_revision?:number}>()
 const stale=computed(()=>pending.value && (pending.value.revision!==props.role.revision ||
  (pending.value.position_id && !positions.value.some(p=>p.id===pending.value?.position_id && p.revision===pending.value.position_revision))))
 const eligible=(value:string)=>value==='MATCH'||value==='UNRESTRICTED'
@@ -61,10 +76,28 @@ async function save(){
 <template>
 <div id="role-conditions">
  <div class="line"><b>{{t('rcTitle')}} · {{role.name}} · v{{role.revision}}</b><button @click="emit('close')">{{t('close')}}</button></div>
+ <button class="history-toggle" :disabled="loadingHistory" :aria-expanded="showHistory" @click="toggleHistory">
+  {{t(showHistory?'rcBack':'rcHistory')}}
+ </button>
+ <section v-if="showHistory" class="ledger">
+  <h4>{{t('rcHistory')}} · {{t('rcLimit')}}</h4>
+  <p v-if="historyError" role="alert">{{t('rcError')}}</p>
+  <p v-else-if="!loadingHistory&&!history.length">{{t('rcNone')}}</p>
+  <article v-for="item in history" :key="item.id">
+   <div class="line"><b :class="item.outcome">{{t('rc'+item.outcome)}}</b><small>v{{item.revision}} · {{dateTime(item.completed_at)}}</small></div>
+   <p>{{t('rcBefore')}} · {{item.baseline_known?condition(item.prior_department,item.prior_position):t('rcUnknown')}}</p>
+   <p>{{t('rcAfter')}} · {{condition(item.department,item.position_id)}}</p>
+   <small>{{t('rcBy')}} · {{item.requester}} · {{dateTime(item.created_at)}}</small>
+   <small v-if="item.decided_by">{{t('rcActor')}} · {{item.decided_by}}</small>
+   <small>ID · {{item.id}}</small>
+  </article>
+ </section>
+ <template v-else>
  <p>{{t('rcHint')}}</p>
  <section v-if="pending" class="review">
   <b>{{t('rcPending')}} · v{{pending.revision}}</b>
   <small>{{pending.requester}}</small>
+  <p class="deadline">{{t('rcUntil')}} · {{dateTime(pending.expires_at)}}</p>
   <p>{{t('rcDepartment')}} · {{pending.department||t('rcAny')}}</p>
   <p>{{t('rcPosition')}} · {{positions.find(p=>p.id===pending?.position_id)?.display_name||pending.position_id||t('rcAny')}} <span v-if="pending.position_id">· {{pending.position_id}} v{{pending.position_revision}}</span></p>
   <p v-if="stale">{{t('rcStale')}}</p>
@@ -95,9 +128,17 @@ async function save(){
   </strong>
   <strong v-else :class="{pass:r.eligibility==='MATCH'||r.eligibility==='UNRESTRICTED'}">{{t('rc'+r.eligibility)}}</strong>
  </div>
+ </template>
 </div>
 </template>
 <style scoped>
+.history-toggle{margin:12px 0;background:#173b58;color:white}
+.ledger article{padding:16px;background:white;border:1px solid #d4e5ea;border-radius:12px;margin:10px 0}
+.ledger b,.deadline{display:inline-block;border-radius:8px;padding:6px 10px;background:#eef2f7}
+.ledger .APPROVED{background:#dcfce7;color:#146045}
+.ledger .REJECTED{background:#ffe4e6;color:#9f1239}
+.ledger .EXPIRED,.deadline{background:#fff1d7;color:#874608}
+.ledger p{margin:7px 0}
 .counts{display:flex;gap:8px;flex-wrap:wrap}
 .counts b,.member strong{padding:6px 10px;border-radius:8px;font-size:13px}
 .counts b,.member strong:not(.pass){background:#eef2f7;color:#445872}

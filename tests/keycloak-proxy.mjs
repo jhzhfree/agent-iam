@@ -527,7 +527,13 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
     assert.equal(preview.proposed,data.clear?'UNRESTRICTED':data.position?'MATCH':'DEPARTMENT')
     await assert.rejects(manage(path+'/'+pending,'POST',{approve:true,stamp}),/409/)
     await assert.rejects(manage(path+'/'+pending,'POST',{approve:true,stamp:'obsolete'},reviewer),/409/)
+    assert.ok(item.expires_at)
     await manage(path+'/'+pending,'POST',{approve:true,stamp},reviewer)
+    const [done]=await manage(path+'/history','GET',undefined,reviewer)
+    assert.equal(done.id,pending)
+    assert.equal(done.outcome,'APPROVED')
+    assert.notEqual(done.requester,done.decided_by)
+    assert.equal(done.baseline_known,true)
   }
   const roleVersion=requirement.revision+2
   await reviewRole({department:'unassigned-department',revision:roleVersion})

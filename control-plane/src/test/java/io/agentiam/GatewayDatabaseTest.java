@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql"),new ClassPathResource("db/migration/V24__role_history.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -199,11 +199,26 @@ class GatewayDatabaseTest {
                 groups.decide(app,nextId,staleRole,new ApplicationGroups.Decision(false,null),admin);
                 denied.run();
                 groups.conditions(app,nextId,new ApplicationGroups.Conditions(2,null,null,null,true),admin);
+                var expiredId=(UUID)groups.pending(app,nextId,peer).getFirst().get("id");
+                var expiring=new ApplicationGroups.Decision(true,groups.preview(app,nextId,expiredId).stamp());
+                db.update("UPDATE role_review_record SET created_at=now()-interval '72 hours' WHERE id=?",expiredId);
+                assertTrue(groups.pending(app,nextId,admin).isEmpty());
+                assertThrows(ResponseStatusException.class,()->groups.preview(app,nextId,expiredId));
+                assertThrows(ResponseStatusException.class,()->groups.decide(app,nextId,expiredId,expiring,peer));
+                assertTrue(groups.history(UUID.randomUUID(),nextId).isEmpty());
+                assertEquals(Set.of("APPROVED","REJECTED","WITHDRAWN","EXPIRED"),
+                    groups.history(app,nextId).stream().map(row->row.get("outcome")).collect(java.util.stream.Collectors.toSet()));
+                denied.run();
+                groups.conditions(app,nextId,new ApplicationGroups.Conditions(2,null,null,null,true),admin);
                 var clearId=(UUID)groups.pending(app,nextId,peer).getFirst().get("id");
                 var original=groups.preview(app,nextId,clearId);
                 db.update("UPDATE directory_user SET revision=revision+1 WHERE id=?",employee);
                 assertThrows(ResponseStatusException.class,()->groups.decide(app,nextId,clearId,new ApplicationGroups.Decision(true,original.stamp()),peer));
                 groups.decide(app,nextId,clearId,new ApplicationGroups.Decision(true,groups.preview(app,nextId,clearId).stamp()),peer);
+                var cleared=groups.history(app,nextId).stream().filter(row->clearId.equals(row.get("id"))).findFirst().orElseThrow();
+                assertEquals("Sales",cleared.get("prior_department"));
+                assertNull(cleared.get("department"));
+                assertEquals("peer",cleared.get("decided_by"));
                 db.update("UPDATE binding SET owner_id=NULL WHERE app_id=?",app);
                 api.revokeBinding(agent,app,admin);
                 denied.run();

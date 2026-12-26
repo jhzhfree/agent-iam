@@ -50,7 +50,7 @@ IAM 在凭据签发和在线校验时通过 role_eligibility 视图核查条件�
 |批准|另一名平台管理员|锁定申请，复核目标岗位及组版本，原子更新条件并推进组版本|
 |驳回或撤回|其他管理员或申请人|提交 approve=false，保留现行规则和组版本|
 
-自批、重复处理和版本冲突返回 HTTP 409。版本变化后须撤回或驳回再重新申请。申请与决定均按主体、应用、组和申请 ID 留审计事件，处理完成后删除待审行。审计事件不保存完整条件快照。申请无自动过期时间，管理员应定期清理失效申请。
+自批、重复处理和版本冲突返回 HTTP 409。版本变化后须撤回或驳回再重新申请。申请与决定均按主体、应用、组和申请 ID 留审计事件，V5.9 至 V5.11 处理完成后删除待审行。审计事件不保存完整条件快照。自 V5.12 起按第 118 章执行限时审批和历史留存。
 
 ### 115.3 升级与验收
 
@@ -111,3 +111,43 @@ GET /api/v1/admin/applications/{app}/groups/{group}/eligibility 保留现行 eli
 批准以同一条 SQL 更新语句读取快照、比较摘要并有条件地更新组版本。预览不冻结目录，更新语句快照之后的变更仍由在线授权处理。若数据恢复至完全相同的参与计算字段，摘要也会恢复。此检查不提供完整历史或变更次数证明。
 
 验收包括空组新增绑定、绑定启停、员工版本变化、错误或缺失摘要、自批及刷新后成功批准。大组上线前应按实际规模测试排序与聚合的内存开销和响应时间。
+
+## 118. 同类产品对比与限时审批
+
+### 118.1 对比范围与优先级
+
+本轮查阅公开 SDK 数据模型、产品文档和代理实现。比较范围为角色变更的提出、复核、执行与追溯。不同产品的授权对象和生效时点不同，以下结论仅覆盖所列资料。
+
+|参考对象及证据|对现有系统的启发|本轮选择与后续差距|
+|---|---|---|
+|Okta Governance 的 ReviewFull 含决定与复核人，Reviews API 支持查询和改派，Agent 连接模型可关联受保护资源|复核记录应关联具体角色、人员和资源|保留原条件、申请条件和双方主体。跨应用改派、按 Agent 连接复核仍待实现|
+|Microsoft Entra 权利管理显示申请到期时间，支持按配置超时及历史查询|无人审批时应明确结束申请，并允许再次申请|角色申请统一限时 72 小时，过期不改变现行权限。分阶段时限与到期通知尚未接入|
+|LiteLLM 在 Agent 代理中对密钥、团队与调用者权限求交集，MCP 用户权限钩子按服务器范围过滤工具|执行时仍需核对真实身份和资源范围|沿用网关在线授权。该 MCP 钩子在缺少终端用户时不追加用户限制，企业代表用户执行仍应要求可验证的委托身份|
+
+选型依据是 V5.11 已有双人审批与批准时预览校验，但待审申请能无限期占用组，结案后也无法还原所提条件。优先补齐这两项，避免因为审批超时而放宽现行策略。没有修改 LiteLLM 源码。
+
+### 118.2 付款复核场景
+
+管理员申请取消付款岗位限制。审批人在代理访问的应用组内打开角色条件，检查本地时区的截止时间及受影响的 Agent。72 小时内无人批准，申请转为已过期，付款工具沿用原限制。下一名管理员可以重新提交，新申请重新生成编号并要求独立复核。若目的是紧急止付，应立即停用相关授权，等待变更申请到期不会撤销原权限。
+
+![角色条件审批历史（合成数据）](ledger.png)
+
+### 118.3 数据与接口
+
+IAM V24 将原待审表迁移为 role_review_record。活动视图 role_review 仅显示未结案且未满 72 小时的记录。数据库依据 created_at 和语句时间判断，不依赖浏览器时钟或后台扫描。超时立即从待审、预览和批准入口移除。历史查询按时间推算过期结果，下次提交时写入 EXPIRED。已批准的权限没有因此新增有效期。
+
+GET /api/v1/admin/applications/{app}/groups/{group}/conditions 新增 expires_at。该路径下的 GET history 返回最近 50 条结案结果，按结束时间和申请 ID 倒序排列。APPROVED、REJECTED、WITHDRAWN 和 EXPIRED 分别表示批准、驳回、撤回和超时。超时没有处理人。返回申请人、处理人、原部门与岗位 ID、拟申请条件、时间、组版本和申请编号。批准时同时保存预览摘要，历史接口不暴露摘要及成员名单。
+
+### 118.4 上线与验收
+
+升级前盘点待审事项，停止旧版写入口，备份并执行 V24 后统一切换 IAM 服务和控制台。旧待审申请按原创建时间计时，已满 72 小时的申请立即失效。迁移前的原条件无法确认时显示未知。旧版已删除的申请无法回填。历史记录随组级联删除，未设置自动清理，企业长期合规留存需另行归档。回退需恢复兼容表结构并保留新增历史。
+
+测试覆盖截止时间边界、旧预览失效、重提、跨应用隔离、四种结果、原条件与申请条件对照，以及已批准条件在网关上的实际执行。后续优先将 Agent、业务接口、MCP 工具与强制登记证据关联到同一次周期复核，并验证审批改派不能破坏双人控制。
+
+### 118.5 公开资料
+
+Okta Governance SDK — [复核对象](https://github.com/okta/okta-governance-sdk-golang/blob/main/governance/docs/ReviewFull.md)、[复核接口](https://github.com/okta/okta-governance-sdk-golang/blob/main/governance/docs/ReviewsAPI.md)、[Agent 连接](https://github.com/okta/okta-governance-sdk-golang/blob/main/governance/docs/ReviewerAiAgentConnection.md)
+
+Microsoft Entra — [审批、超时和历史记录](https://github.com/MicrosoftDocs/entra-docs/blob/main/docs/id-governance/entitlement-management-request-approve.md)
+
+LiteLLM — [Agent 权限交集](https://github.com/BerriAI/litellm/blob/main/litellm/proxy/agent_endpoints/auth/agent_permission_handler.py)、[MCP 用户权限钩子](https://github.com/BerriAI/litellm/blob/main/litellm/proxy/guardrails/guardrail_hooks/mcp_end_user_permission/mcp_end_user_permission.py)

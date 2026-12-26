@@ -26,7 +26,12 @@ try{
       const api=async(path,method,data)=>{
         if(method==='PUT'||method==='POST'){window.last={path,data};return}
         if(path.endsWith('/positions'))return [{id:'sales',external_id:'sales-review',display_name:'销售复核岗',revision:6}]
-        if(path.endsWith('/conditions'))return location.search?[{id:'request',revision:4,department:'财务部',requester:'admin-02',mine:location.search==='?mine'}]:[]
+        if(path.endsWith('/history'))return ['EXPIRED','REJECTED','APPROVED'].map((outcome,i)=>({
+          id:'00000000-0000-0000-0000-00000000000'+i,outcome,revision:i===2?3:4,
+          requester:'admin-02',decided_by:i?'admin-03':null,baseline_known:true,
+          created_at:'2026-05-0'+(7-i*2)+'T02:00:00Z',completed_at:i?'2026-05-0'+(7-i*2)+'T05:00:00Z':'2026-05-10T02:00:00Z',
+          prior_department:i===2?'运营部':'销售部',department:i===2?'销售部':'财务部'}))
+        if(path.endsWith('/conditions'))return location.search?[{id:'request',expires_at:'2026-05-14T02:00:00Z',revision:4,department:'财务部',requester:'admin-02',mine:location.search==='?mine'}]:[]
         return location.search?{stamp:"version"+(++sequence),rows:rows.map((r,i)=>({...r,review_id:location.search==='?changed'?'old':'request',
           proposed:['DEPARTMENT','MATCH','DEPARTMENT','UNLINKED'][i]}))}:rows
       }
@@ -52,9 +57,16 @@ try{
   await approve.waitFor()
   for(const text of ['新增资格 · 1','失去资格 · 1','资格不变 · 2'])await page.getByText(text,{exact:true}).waitFor()
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
-  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/recheck390.png'})
+  await page.getByText('审批截止',{exact:false}).waitFor()
+  await page.getByRole('button',{name:'审批记录'}).click()
+  await page.getByText('已过期',{exact:true}).waitFor()
+  assert.equal(await page.locator('article').count(),3)
+  assert.equal(await approve.count(),0)
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/ledger390.png'})
   await page.setViewportSize({width:960,height:925})
-  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/recheck960.png'})
+  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/ledger960.png'})
+  await page.getByText('返回角色条件',{exact:true}).click()
   await page.getByText('刷新预览',{exact:true}).click()
   await approve.click()
   assert.deepEqual(await page.evaluate(()=>window.last),{path:'applications/demo/groups/orders/conditions/request',data:{approve:true,stamp:"version2"}})

@@ -133,16 +133,25 @@ public class ApplicationGroups {
             if(!position.get("revision").equals(c.position_revision()))throw conflict();
         }
         var locked=api.db.queryForList("""
-            SELECT id FROM application_group WHERE app_id=? AND id=? AND revision=?
+            SELECT id,required_department,position_group_id FROM application_group WHERE app_id=? AND id=? AND revision=?
               AND (required_department IS DISTINCT FROM ? OR position_group_id IS DISTINCT FROM ?)
             FOR UPDATE
             """,app,group,c.revision(),dept,c.position());
         if(locked.isEmpty())throw conflict();
+        // Expiry is enforced by the live view even before the next submission.
+        api.db.update("""
+            UPDATE role_review_record SET outcome='EXPIRED',decided_at=created_at+interval '72 hours'
+            WHERE app_id=? AND group_id=? AND outcome IS NULL
+              AND created_at+interval '72 hours'<=statement_timestamp()
+            """,app,group);
+        var prior=locked.getFirst();
         UUID id=UUID.randomUUID();
         if(api.db.update("""
-            INSERT INTO role_review(app_id,group_id,id,revision,department,position_id,position_revision,requester)
-            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
-            """,app,group,id,c.revision(),dept,c.position(),c.position_revision(),admin.getSubject())!=1)throw conflict();
+            INSERT INTO role_review_record(app_id,group_id,id,revision,department,position_id,position_revision,
+                                           requester,prior_department,prior_position,baseline_known)
+            VALUES(?,?,?,?,?,?,?,?,?,?,true) ON CONFLICT DO NOTHING
+            """,app,group,id,c.revision(),dept,c.position(),c.position_revision(),admin.getSubject(),
+            prior.get("required_department"),prior.get("position_group_id"))!=1)throw conflict();
         api.audit("ROLE_CHANGE_REQUESTED",admin.getSubject(),app+":"+group+":"+id);
         return Map.of("pending",id,"revision",c.revision());
     }
@@ -153,6 +162,18 @@ public class ApplicationGroups {
             SELECT r.*,r.requester=? AS mine FROM role_review r JOIN application_group g ON g.id=r.group_id AND g.app_id=r.app_id
             WHERE g.app_id=? AND g.id=?
             """,admin.getSubject(),app,group);
+    }
+
+    @GetMapping("/{group}/conditions/history")
+    List<Map<String,Object>> history(@PathVariable UUID app,@PathVariable UUID group){
+        return api.db.queryForList("""
+            SELECT id,revision,created_at,requester,prior_department,prior_position,baseline_known,
+                   department,position_id,decided_by,coalesce(outcome,'EXPIRED') AS outcome,
+                   coalesce(decided_at,created_at+interval '72 hours') AS completed_at
+            FROM role_review_record WHERE app_id=? AND group_id=?
+              AND (outcome IS NOT NULL OR created_at+interval '72 hours'<=statement_timestamp())
+            ORDER BY completed_at DESC,id DESC LIMIT 50
+            """,app,group);
     }
 
     record Decision(Boolean approve,String stamp) {}
@@ -178,11 +199,15 @@ public class ApplicationGroups {
             if(api.db.update(PREVIEW_QUERY+"""
                 UPDATE application_group SET required_department=?,position_group_id=?,revision=revision+1
                 WHERE app_id=? AND id=? AND revision=?
-                    AND (SELECT stamp FROM snapshot)=?
-                """,app,group,id,r.get("department"),r.get("position_id"),app,group,r.get("revision"),decision.stamp())!=1)throw conflict();
+                    AND EXISTS (SELECT FROM role_review WHERE id=?) AND (SELECT stamp FROM snapshot)=?
+                """,app,group,id,r.get("department"),r.get("position_id"),app,group,r.get("revision"),id,decision.stamp())!=1)throw conflict();
             event="ROLE_CHANGE_APPROVED";
         }
-        api.db.update("DELETE FROM role_review WHERE id=?",id);
+        String outcome=event.substring("ROLE_CHANGE_".length());
+        if(api.db.update("""
+            UPDATE role_review_record SET outcome=?,decided_by=?,decided_at=statement_timestamp(),preview_stamp=?
+            WHERE id=? AND outcome IS NULL AND created_at+interval '72 hours'>statement_timestamp()
+            """,outcome,admin.getSubject(),decision.approve()?decision.stamp():null,id)!=1)throw conflict();
         api.audit(event,admin.getSubject(),app+":"+group+":"+id);
         return Map.of("event",event);
     }
