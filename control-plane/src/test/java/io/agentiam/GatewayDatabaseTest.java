@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -154,9 +154,13 @@ class GatewayDatabaseTest {
                 var peer=Jwt.withTokenValue("peer").header("alg","RS256").subject("peer").build();
                 var roleChange=(UUID)groups.pending(app,nextId,admin).getFirst().get("id");
                 var yes=new ApplicationGroups.Decision(true);
+                var forecast=groups.eligibility(app,nextId).getFirst();
+                assertEquals(roleChange,forecast.get("review_id"));
+                assertEquals("UNLINKED",forecast.get("proposed"));
                 assertEquals("UNRESTRICTED",groups.eligibility(app,nextId).getFirst().get("eligibility"));
                 assertThrows(ResponseStatusException.class,()->groups.decide(app,nextId,roleChange,yes,admin));
                 groups.decide(app,nextId,roleChange,yes,peer);
+                assertNull(groups.eligibility(app,nextId).getFirst().get("proposed"));
                 assertThrows(ResponseStatusException.class,()->groups.decide(app,nextId,roleChange,yes,peer));
                 denied.run();
                 assertEquals("UNLINKED",groups.eligibility(app,nextId).getFirst().get("eligibility"));
@@ -173,6 +177,7 @@ class GatewayDatabaseTest {
                 assertThrows(ResponseStatusException.class,()->api.grant(agent,app,"DPOP"));
                 groups.conditions(app,nextId,new ApplicationGroups.Conditions(2,null,null,null,true),admin);
                 denied.run();
+                assertEquals("UNRESTRICTED",groups.eligibility(app,nextId).getFirst().get("proposed"));
                 groups.decide(app,nextId,(UUID)groups.pending(app,nextId,peer).getFirst().get("id"),new ApplicationGroups.Decision(false),peer);
                 assertTrue(groups.pending(app,nextId,admin).isEmpty());
                 groups.conditions(app,nextId,new ApplicationGroups.Conditions(2,"Other",position,1L,false),admin);

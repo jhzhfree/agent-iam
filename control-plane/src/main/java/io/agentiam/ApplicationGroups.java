@@ -77,7 +77,14 @@ public class ApplicationGroups {
     @GetMapping("/{group}/eligibility")
     List<Map<String,Object>> eligibility(@PathVariable UUID app,@PathVariable UUID group){
         return api.db.queryForList("""
-            SELECT r.agent_id,a.name,r.eligibility FROM role_eligibility r
+            SELECT r.agent_id,a.name,r.eligibility,q.id AS review_id,
+                   CASE WHEN q.id IS NOT NULL THEN
+                     role_check(q.department,q.position_id,u.id,u.active,u.department,u.revision)
+                   END AS proposed
+            FROM role_eligibility r
+            JOIN binding b ON b.app_id=r.app_id AND b.agent_id=r.agent_id
+            LEFT JOIN directory_user u ON u.id=b.owner_id
+            LEFT JOIN role_review q ON q.app_id=r.app_id AND q.group_id=r.group_id
             JOIN agent a ON a.id=r.agent_id WHERE r.app_id=? AND r.group_id=? ORDER BY a.name,r.agent_id
             """,app,group);
     }

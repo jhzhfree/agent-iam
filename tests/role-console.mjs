@@ -19,14 +19,15 @@ try{
       import zh from '/src/zh.json'
       import '/src/style.css?import'
       const role={name:'订单审批员',revision:4,id:'orders',required_department:'销售部',position_group_id:'sales'}
-      const rows=['MATCH','POSITION','DEPARTMENT','UNLINKED'].map((eligibility,i)=>({
+      const rows=['MATCH','DEPARTMENT','POSITION','UNLINKED'].map((eligibility,i)=>({
         agent_id:'00000000-0000-0000-0000-00000000000'+i,eligibility,
         name:['订单复核助手','合同助手','客户服务助手','定时对账助手'][i]}))
       const api=async(path,method,data)=>{
         if(method==='PUT'||method==='POST'){window.last={path,data};return}
         if(path.endsWith('/positions'))return [{id:'sales',external_id:'sales-review',display_name:'销售复核岗',revision:6}]
         if(path.endsWith('/conditions'))return location.search?[{id:'request',revision:4,department:'财务部',requester:'admin-02',mine:location.search==='?mine'}]:[]
-        return rows
+        return location.search?rows.map((r,i)=>({...r,review_id:location.search==='?changed'?'old':'request',
+          proposed:['DEPARTMENT','MATCH','DEPARTMENT','UNLINKED'][i]})):rows
       }
       createApp(RoleConditions,{base:'applications/demo/groups',role,api}).use(createI18n({legacy:false,locale:'zh',messages:{zh}})).mount('#app')
     </script>`
@@ -48,12 +49,15 @@ try{
   await page.goto(vite.resolvedUrls.local[0]+'?peer')
   const approve=page.getByText('批准并生效',{exact:true})
   await approve.waitFor()
+  for(const text of ['新增资格 · 1','失去资格 · 1','资格不变 · 2'])await page.getByText(text,{exact:true}).waitFor()
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
-  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/review390.png'})
+  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/impact390.png'})
   await page.setViewportSize({width:960,height:925})
-  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/review960.png'})
+  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/impact960.png'})
   await approve.click()
   assert.deepEqual(await page.evaluate(()=>window.last),{path:'applications/demo/groups/orders/conditions/request',data:{approve:true}})
+  await page.goto(vite.resolvedUrls.local[0]+'?changed')
+  assert(await approve.isDisabled())
   await page.goto(vite.resolvedUrls.local[0]+'?mine')
   await page.getByText('撤回',{exact:true}).waitFor()
   assert.equal(await approve.count(),0)
