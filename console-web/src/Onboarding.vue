@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import Connectors from './Connectors.vue'
 import Releases from './Releases.vue'
 import {computed,ref,onMounted} from 'vue'
 import {useI18n} from 'vue-i18n'
@@ -17,6 +18,11 @@ const key=(p:Pair)=>p.app_id+'/'+p.agent_id
 function resetRoute(){
  action.value=kind.value==='agent'?'write':'read'
  mode.value='';target.value='';resource.value='';endpoint.value='';args.value='{}';version.value='1';sensitive.value=true
+}
+function applyConnector(url:string,name:string,values:string){
+ resetRoute()
+ endpoint.value=url;target.value=name;resource.value=alias.value;args.value=values
+ action.value=''
 }
 function clear(){step.value=1;binding.value=undefined;scope.value='';resetRoute();error.value='';spiffe.value=''}
 async function load(){
@@ -55,7 +61,7 @@ const argumentsMap=computed(()=>{
   return obj
  }catch{return null}
 })
-const operationOK=computed(()=>!!scope.value&&!!mode.value&&https(endpoint.value)&&target.value&&resource.value&&version.value&&argumentsMap.value&&
+const operationOK=computed(()=>!!scope.value&&!!mode.value&&!!action.value&&https(endpoint.value)&&target.value&&resource.value&&version.value&&argumentsMap.value&&
  (kind.value!=='agent'||(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(target.value)&&target.value.toLowerCase()!==binding.value?.agent_id.toLowerCase())))
 const options=computed(()=>binding.value?.scopes.filter(s=>!['ticket','passages'].includes(s.split(':')[2]))||[])
 const checks=computed(()=>[
@@ -104,13 +110,14 @@ async function download(){
  <section v-else-if="step===2">
   <label>{{t('obRoute')}}<select id="obScope" v-model="scope" @change="resetRoute"><option value="">{{t('obChoose')}}</option><option v-for="s in options" :key="s">{{s}}</option></select></label>
   <p v-if="!options.length">{{t('obNoRoute')}}</p>
+  <Connectors v-if="scope&&!textOnly" :key="scope" :scope="scope" @apply="applyConnector" @invalidate="resetRoute"/>
   <div class="modes"><label v-for="m in ['autonomous','on_behalf_of']" :key="m" :class="{chosen:mode===m}"><input type="radio" v-model="mode" :value="m">{{t('ob_'+m)}}<small>{{t('obHint_'+m)}}</small></label></div>
   <div class="fields">
    <label>{{t('obEndpoint')}}<input id="obEndpoint" v-model.trim="endpoint" placeholder="https://erp.example.org/orders"></label>
    <label>{{t('obTarget')}}<input id="obTarget" v-model.trim="target" placeholder="order-summary"></label>
    <label>{{t('obResource')}}<input id="obResource" v-model.trim="resource" placeholder="orders"></label>
    <label>{{t('obVersion')}}<input v-model.trim="version"></label>
-   <label>{{t('obAction')}}<select :disabled="textOnly" v-model="action"><option>read</option><option>write</option><option>delete</option></select></label>
+   <label>{{t('obAction')}}<select id="obAction" :disabled="textOnly" v-model="action"><option disabled value="">—</option><option>read</option><option>write</option><option>delete</option></select></label>
    <label><input type="checkbox" v-model="sensitive"> {{t('obSensitive')}}</label>
   </div>
   <label v-if="!textOnly">{{t('obArgs',{sample:'{"state":["open"]}',empty:'{}'})}}<textarea id="obArgs" v-model="args" maxlength="8192" rows="3"/></label>

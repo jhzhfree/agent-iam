@@ -485,5 +485,15 @@
   "acPrev": "Previous",
   "acNext": "Next",
   "covUNASSIGNED": "Unassigned policy",
-  "covUNLISTED": "Not inventoried"
+  "covUNLISTED": "Not inventoried",
+  "cnTitle": "Business connectors · Import operations",
+  "cnHint": "Local OpenAPI 3 or MCP tools/list JSON, up to 1 MiB. Fixed POST or MCP tools with required string enums only. Never upload credentials.",
+  "cnError": "Check format, duplicate names, pagination and size.",
+  "cnDiff": "Added {added} · Changed {changed} · Removed {removed}",
+  "cnCount": "Compatible {ok} · Skipped {skip}",
+  "cnOperation": "Select operation or tool",
+  "cnBase": "Business API base URL",
+  "cnMismatch": "Catalog type does not match the selected permission.",
+  "cnApply": "Fill draft and reselect action and mode",
+  "cnSelect": "Choose file"
 }

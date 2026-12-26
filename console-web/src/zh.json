@@ -485,5 +485,15 @@
   "acPrev": "上一页",
   "acNext": "下一页",
   "covUNASSIGNED": "未分配策略",
-  "covUNLISTED": "未纳入清单"
+  "covUNLISTED": "未纳入清单",
+  "cnTitle": "业务连接器 · 导入接口与工具",
+  "cnHint": "本地读取 OpenAPI 3 或 MCP tools/list JSON（最多 1 MiB）。仅支持固定 POST 或 MCP 工具和必填字符串枚举。上游密钥由网关注入，请勿上传凭证。",
+  "cnError": "无法导入。请核对格式、重复名称、分页及文件大小。",
+  "cnDiff": "新增 {added} · 变更 {changed} · 移除 {removed}",
+  "cnCount": "可映射 {ok} · 跳过 {skip}",
+  "cnOperation": "选择操作或工具",
+  "cnBase": "业务系统基础地址",
+  "cnMismatch": "文件类型与所选权限不符，请重新选择。",
+  "cnApply": "填入草稿并重新选择动作与执行模式",
+  "cnSelect": "选择文件"
 }
