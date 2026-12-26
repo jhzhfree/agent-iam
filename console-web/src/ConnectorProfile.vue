@@ -5,20 +5,29 @@ const {t}=useI18n()
 type Profile={endpoint:string,target:string,resource:string,auth:string,revision:number,archived?:boolean}
 const props=defineProps<{api:(path:string,method?:string,body?:unknown)=>Promise<any>,path:string,alias:string,endpoint:string,target:string,resource:string}>()
 const auth=defineModel<string>({required:true})
-defineEmits<{restore:[profile:Profile]}>()
+const emit=defineEmits<{restore:[profile:Profile]}>()
 const saved=ref<Profile>(),busy=ref(false),error=ref(false)
 const variable=computed(()=>'SEC_UPSTREAM_'+props.alias)
 const available=computed(()=>saved.value?.revision&&!saved.value.archived)
-async function update(method='GET'){
+type Entry=Profile & {event:string,actor:string,updated_at:string,source_revision?:number}
+const entries=ref<Entry[]>([])
+const fields={endpoint:'obEndpoint',target:'obTarget',resource:'obResource',auth:'cpAuth'} as const
+const keys=Object.keys(fields) as (keyof typeof fields)[]
+async function update(method='GET',source?:number){
  if(busy.value)return
+ if(method==='POST'&&!confirm(t('cpRevertConfirm',{v:source})))return
  if(method==='DELETE'&&!confirm(t('cpConfirm')))return
  busy.value=true;error.value=false
  try{
   const revision=saved.value?.revision
   if(method==='PUT')await props.api(props.path,method,{revision,endpoint:props.endpoint,target:props.target,resource:props.resource,auth:auth.value})
   if(method==='DELETE')await props.api(props.path+'?revision='+revision,method)
+  if(method==='POST')await props.api(props.path+'/restore/'+source+'?revision='+revision,'POST')
   saved.value=await props.api(props.path)
- }catch{error.value=true}
+  if(method==='POST'&&saved.value&&saved.value.revision===Number(revision)+1)emit('restore',saved.value)
+  entries.value=saved.value?.revision?await props.api(props.path+'/history'):[]
+  if(entries.value.length&&entries.value[0].revision!==saved.value?.revision)throw Error()
+ }catch{entries.value=[];saved.value=undefined;error.value=true}
  finally{busy.value=false}
 }
 onMounted(()=>update())
@@ -36,6 +45,22 @@ onMounted(()=>update())
   <button v-if="available" :disabled="busy" @click="update('DELETE')">{{t('cpArchive')}}</button>
   <button :disabled="busy" @click="update()">{{t('refresh')}}</button>
  </div>
+ <details v-if="entries.length&&saved" id="cpHistory">
+  <summary>{{t('cpHistory')}} · {{entries.length}}</summary>
+  <p>{{t('cpCompare')}}</p>
+  <article v-for="row in entries" :key="row.revision">
+   <b>v{{row.revision}} · {{t('cp'+row.event)}} {{row.source_revision?'← v'+row.source_revision:''}}</b>
+   <small>{{new Date(row.updated_at).toLocaleString()}} · {{row.actor||'—'}}</small>
+   <template v-if="row.revision!==saved.revision&&!row.archived">
+    <div v-for="key in keys" :key="key">
+     <div v-if="saved[key]!==row[key]" class="delta">
+      <b>{{t(fields[key])}}</b><span>{{saved[key]||'—'}}</span><span>→ {{row[key]}}</span>
+     </div>
+    </div>
+    <button class="revert" :disabled="busy" @click="update('POST',row.revision)">{{t('cpRevert')}} v{{row.revision}}</button>
+   </template>
+  </article>
+ </details>
  <p role="alert" v-if="error">{{t('cpError')}}</p>
 </div>
 </template>
@@ -50,4 +75,12 @@ p{font-size:13px;color:#355568;line-height:1.6}
 #cpSave{background:#056b61;color:white}
 p[role=alert]{color:#a13a11}
 @media(max-width:520px){.actions{display:grid;grid-template-columns:1fr 1fr}.actions button{white-space:normal}}
+#cpHistory{margin-top:18px;border-top:1px solid #b8d7d8;padding-top:14px}
+summary{font-weight:600;cursor:pointer;color:#075c54}
+article{background:white;border-radius:10px;margin-top:10px;padding:14px;font-size:14px}
+article small{display:block;margin:6px 0;color:#53687a}
+.delta{display:grid;grid-template-columns:1fr 2fr 2fr;gap:10px;padding:10px 0;border-top:1px solid #e6eeee}
+.delta span:last-child{color:#087465}
+.revert{margin-top:10px}
+@media(max-width:660px){.delta{grid-template-columns:1fr;gap:4px}}
 </style>

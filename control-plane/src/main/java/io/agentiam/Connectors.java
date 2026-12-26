@@ -63,7 +63,7 @@ public class Connectors {
             UPDATE connector_profile SET endpoint=?,target=?,resource=?,auth=?,revision=revision+1,
               archived=false,updated_at=now() WHERE app_id=? AND agent_id=? AND scope=? AND revision=?
             """,profile.endpoint(),profile.target(),profile.resource(),profile.auth(),app,agent,scope,profile.revision());
-        return result(count,admin,app,agent,scope,profile.revision(),"CONNECTOR_SAVED");
+        return result(count,admin,app,agent,scope,profile.revision(),"CONNECTOR_SAVED",null);
     }
 
     @DeleteMapping
@@ -74,11 +74,48 @@ public class Connectors {
             UPDATE connector_profile SET archived=true,revision=revision+1,updated_at=now()
             WHERE app_id=? AND agent_id=? AND scope=? AND revision=? AND NOT archived
             """,app,agent,scope,revision);
-        return result(count,admin,app,agent,scope,revision,"CONNECTOR_ARCHIVED");
+        return result(count,admin,app,agent,scope,revision,"CONNECTOR_ARCHIVED",null);
     }
 
-    private Object result(int count,Jwt admin,UUID app,UUID agent,String scope,long revision,String event){
+    @GetMapping("/history")
+    List<Map<String,Object>> history(@PathVariable UUID app,@PathVariable UUID agent,@PathVariable String scope){
+        authorize(app,agent,scope);
+        return api.db.queryForList("""
+            SELECT revision,actor,event,source_revision,updated_at,archived,
+                CASE WHEN NOT archived THEN endpoint END AS endpoint,
+                CASE WHEN NOT archived THEN target END AS target,
+                CASE WHEN NOT archived THEN resource END AS resource,
+                CASE WHEN NOT archived THEN auth END AS auth
+            FROM connector_history WHERE app_id=? AND agent_id=? AND scope=?
+            ORDER BY revision DESC LIMIT 30
+            """,app,agent,scope);
+    }
+
+    @PostMapping("/restore/{source}")
+    @Transactional
+    Object restore(@PathVariable UUID app,@PathVariable UUID agent,@PathVariable String scope,
+                   @PathVariable long source,@RequestParam long revision,@AuthenticationPrincipal Jwt admin){
+        authorize(app,agent,scope);
+        if(source<1||source>=revision)throw Api.bad();
+        int count=api.db.update("""
+            UPDATE connector_profile p SET endpoint=h.endpoint,target=h.target,resource=h.resource,auth=h.auth,
+              revision=p.revision+1,archived=false,updated_at=now()
+            FROM connector_history h WHERE p.app_id=? AND p.agent_id=? AND p.scope=? AND p.revision=?
+              AND h.app_id=p.app_id AND h.agent_id=p.agent_id AND h.scope=p.scope
+              AND h.revision=? AND NOT h.archived
+            """,app,agent,scope,revision,source);
+        return result(count,admin,app,agent,scope,revision,"CONNECTOR_RESTORED",source);
+    }
+
+    private Object result(int count,Jwt admin,UUID app,UUID agent,String scope,long revision,String event,Long source){
         if(count!=1)throw new ResponseStatusException(HttpStatus.CONFLICT);
+        int recorded=api.db.update("""
+            INSERT INTO connector_history(app_id,agent_id,scope,revision,actor,event,source_revision,
+              endpoint,target,resource,auth,archived,updated_at)
+            SELECT app_id,agent_id,scope,revision,?,?,?,endpoint,target,resource,auth,archived,updated_at
+            FROM connector_profile WHERE app_id=? AND agent_id=? AND scope=? AND revision=?
+            """,admin.getSubject(),event,source,app,agent,scope,revision+1);
+        if(recorded!=1)throw new ResponseStatusException(HttpStatus.CONFLICT);
         api.audit(event,admin.getSubject(),app+":"+agent+":"+scope+":"+(revision+1));
         return Map.of("revision",revision+1);
     }

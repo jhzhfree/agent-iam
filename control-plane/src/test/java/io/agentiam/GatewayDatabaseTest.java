@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -60,7 +60,15 @@ class GatewayDatabaseTest {
                 assertEquals("oauth2",((Map<?,?>)connectors.read(app,agent,key)).get("auth"));
                 connectors.archive(app,agent,key,1,admin);
                 assertNull(((Map<?,?>)connectors.read(app,agent,key)).get("endpoint"));
+                assertNull(connectors.history(app,agent,key).getFirst().get("endpoint"));
+                connectors.restore(app,agent,key,1,2,admin);
+                assertEquals(3L,((Map<?,?>)connectors.read(app,agent,key)).get("revision"));
+                assertEquals(1L,connectors.history(app,agent,key).getFirst().get("source_revision"));
+                assertThrows(ResponseStatusException.class,()->connectors.restore(app,agent,key,1,2,admin));
+                assertThrows(ResponseStatusException.class,()->connectors.restore(app,agent,key,2,3,admin));
+                assertEquals(3,connectors.history(app,agent,key).size());
                 db.update("UPDATE binding SET scopes=?",scope);
+                assertThrows(ResponseStatusException.class,()->connectors.history(app,agent,key));
                 var setup=new Operations(api);
                 assertEquals(1,setup.workloads().size());
                 var assets=new Assets(api);

@@ -504,5 +504,13 @@
   "cpArchive": "归档",
   "cpConfirm": "归档映射不会停用线上路由，确认归档？",
   "cpHint": "只保存端点、目标、资源及认证方式。密钥由网关环境提供。载入后须重新确认参数、动作与执行模式。",
-  "cpError": "请核对 HTTPS 地址、标识及绑定权限，刷新档案后重试。"
+  "cpError": "请核对 HTTPS 地址、标识及绑定权限，刷新档案后重试。",
+  "cpHistory": "变更历史",
+  "cpCompare": "仅列出当前档案与历史版本的差异。恢复后生成新版本，线上路由保持不变。",
+  "cpRevert": "恢复档案至",
+  "cpRevertConfirm": "确认用 v{v} 创建新档案版本并替换当前草稿？",
+  "cpCONNECTOR_ARCHIVED": "归档",
+  "cpCONNECTOR_SAVED": "保存",
+  "cpCONNECTOR_RESTORED": "恢复",
+  "cpBASELINE": "升级基线"
 }
