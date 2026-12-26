@@ -22,7 +22,8 @@ public class ApplicationGroups {
     @GetMapping
     Object list(@PathVariable UUID app) {
         return api.db.queryForList("""
-            SELECT g.id,g.name,g.scopes,g.enabled,g.revision,g.directory_group_id,g.required_department,g.position_group_id,count(b.agent_id) AS members
+            SELECT g.id,g.name,g.scopes,g.enabled,g.revision,g.directory_group_id,g.required_department,g.position_group_id,count(b.agent_id) AS members,
+                   EXISTS(SELECT FROM role_review r WHERE r.app_id=g.app_id AND r.group_id=g.id) AS pending_review
             FROM application_group g LEFT JOIN binding b
               ON b.app_id=g.app_id AND b.group_id=g.id AND b.enabled
             WHERE g.app_id=? GROUP BY g.app_id,g.id ORDER BY g.name
@@ -93,16 +94,58 @@ public class ApplicationGroups {
             var position=api.one("SELECT revision FROM directory_group WHERE id=? FOR SHARE",c.position());
             if(!position.get("revision").equals(c.position_revision()))throw conflict();
         }
-        var rows=api.db.queryForList("""
-            UPDATE application_group SET required_department=?,position_group_id=?,revision=revision+1
-            WHERE app_id=? AND id=? AND revision=?
+        var locked=api.db.queryForList("""
+            SELECT id FROM application_group WHERE app_id=? AND id=? AND revision=?
               AND (required_department IS DISTINCT FROM ? OR position_group_id IS DISTINCT FROM ?)
-            RETURNING revision
-            """,dept,c.position(),app,group,c.revision(),dept,c.position());
-        if(rows.isEmpty())throw conflict();
-        api.audit(c.clear()?"ROLE_CONDITIONS_CLEARED":"ROLE_CONDITIONS_UPDATED",admin.getSubject(),
-            app+":"+group+":"+rows.getFirst().get("revision"));
-        return rows.getFirst();
+            FOR UPDATE
+            """,app,group,c.revision(),dept,c.position());
+        if(locked.isEmpty())throw conflict();
+        UUID id=UUID.randomUUID();
+        if(api.db.update("""
+            INSERT INTO role_review(app_id,group_id,id,revision,department,position_id,position_revision,requester)
+            VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
+            """,app,group,id,c.revision(),dept,c.position(),c.position_revision(),admin.getSubject())!=1)throw conflict();
+        api.audit("ROLE_CHANGE_REQUESTED",admin.getSubject(),app+":"+group+":"+id);
+        return Map.of("pending",id,"revision",c.revision());
+    }
+
+    @GetMapping("/{group}/conditions")
+    List<Map<String,Object>> pending(@PathVariable UUID app,@PathVariable UUID group,@AuthenticationPrincipal Jwt admin){
+        return api.db.queryForList("""
+            SELECT r.*,r.requester=? AS mine FROM role_review r JOIN application_group g ON g.id=r.group_id AND g.app_id=r.app_id
+            WHERE g.app_id=? AND g.id=?
+            """,admin.getSubject(),app,group);
+    }
+
+    record Decision(Boolean approve) {}
+
+    @PostMapping("/{group}/conditions/{id}")
+    @Transactional
+    Object decide(@PathVariable UUID app,@PathVariable UUID group,@PathVariable UUID id,
+                  @RequestBody Decision decision,@AuthenticationPrincipal Jwt admin){
+        if(decision.approve()==null)throw Api.bad();
+        var pending=api.db.queryForList("""
+            SELECT r.* FROM role_review r JOIN application_group g ON g.id=r.group_id AND g.app_id=r.app_id
+            WHERE g.app_id=? AND g.id=? AND r.id=? FOR UPDATE OF r
+            """,app,group,id);
+        if(pending.isEmpty())throw conflict();
+        var r=pending.getFirst();
+        boolean mine=admin.getSubject().equals(r.get("requester"));
+        String event=mine?"ROLE_CHANGE_WITHDRAWN":"ROLE_CHANGE_REJECTED";
+        if(decision.approve()){
+            if(mine)throw conflict();
+            if(r.get("position_id")!=null && api.db.queryForList("""
+                SELECT id FROM directory_group WHERE id=? AND revision=? FOR SHARE
+                """,r.get("position_id"),r.get("position_revision")).isEmpty())throw conflict();
+            if(api.db.update("""
+                UPDATE application_group SET required_department=?,position_group_id=?,revision=revision+1
+                WHERE app_id=? AND id=? AND revision=?
+                """,r.get("department"),r.get("position_id"),app,group,r.get("revision"))!=1)throw conflict();
+            event="ROLE_CHANGE_APPROVED";
+        }
+        api.db.update("DELETE FROM role_review WHERE id=?",id);
+        api.audit(event,admin.getSubject(),app+":"+group+":"+id);
+        return Map.of("event",event);
     }
 
     record Assignment(Long assignment_revision,Long group_revision) {}

@@ -10,9 +10,9 @@ const {chromium}=await import(gateway+'/web/node_modules/playwright/index.mjs')
 const base='http://localhost:8081'
 const admin=await login(chromium,dir)
 console.log('Management PKCE passed')
-async function manage(path,method,params){
+async function manage(path,method,params,token=admin){
   const r=await fetch(base+'/api/v1/admin/'+path,{method,redirect:'error',
-    headers:{Authorization:'Bearer '+admin,'Content-Type':'application/json'},body:JSON.stringify(params)})
+    headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(params)})
   assert.ok(r.ok,path+' returned '+r.status)
   return r.json()
 }
@@ -514,17 +514,27 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   await sync(members)
   assert.equal((await manage(groups,'GET'))[0].revision,requirement.revision+2)
   assert.equal(await reconcile(),'MATCH')
+  const reviewer=await login(chromium,dir,'reviewer')
   const rolePath=groups+'/'+group.id
+  async function reviewRole(data){
+    const path=rolePath+'/conditions'
+    const {pending}=await manage(path,'PUT',data)
+    const [item]=await manage(path,'GET',undefined,reviewer)
+    assert.equal(item.mine,false)
+    assert.equal(item.id,pending)
+    await assert.rejects(manage(path+'/'+pending,'POST',{approve:true}),/409/)
+    await manage(path+'/'+pending,'POST',{approve:true},reviewer)
+  }
   const roleVersion=requirement.revision+2
-  await manage(rolePath+'/conditions','PUT',{department:'unassigned-department',revision:roleVersion})
+  await reviewRole({department:'unassigned-department',revision:roleVersion})
   assert.equal((await manage(rolePath+'/eligibility','GET'))[0].eligibility,'DEPARTMENT')
   await assert.rejects(invoke,/Proxy HTTP 403/)
-  await manage(rolePath+'/conditions','PUT',{position:dept.id,position_revision:3,revision:roleVersion+1})
+  await reviewRole({position:dept.id,position_revision:3,revision:roleVersion+1})
   assert.equal((await manage(rolePath+'/eligibility','GET'))[0].eligibility,'MATCH')
-  await manage(rolePath+'/conditions','PUT',{clear:true,revision:roleVersion+2})
+  await reviewRole({clear:true,revision:roleVersion+2})
   console.log('Role conditions enforced by online gateway authorization')
   console.log('SCIM Groups membership gate, rollback, reconciliation and revision checks passed')
-  const reviewer=await login(chromium,dir,'reviewer')
+
   const catalog=await new Promise((resolve,reject)=>{
     request(resource+'/routes',{...tls,agent:false},res=>{
       let body=''

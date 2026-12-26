@@ -10,8 +10,8 @@ try{
   page.setDefaultTimeout(10000)
   page.on('pageerror',e=>console.error(e.message))
   page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
-  await page.route(vite.resolvedUrls.local[0],route=>route.fulfill({
-    contentType:'text/html',
+  await page.route(url=>url.pathname==='/',route=>route.fulfill({
+    contentType:'text/html; charset=utf-8',
     body:`<div id="app"></div><script type="module">
       import RoleConditions from '/src/RoleConditions.vue'
       import {createApp} from '/node_modules/.vite/deps/vue.js'
@@ -23,8 +23,9 @@ try{
         agent_id:'00000000-0000-0000-0000-00000000000'+i,eligibility,
         name:['订单复核助手','合同助手','客户服务助手','定时对账助手'][i]}))
       const api=async(path,method,data)=>{
-        if(method==='PUT'){window.last={path,data};return}
+        if(method==='PUT'||method==='POST'){window.last={path,data};return}
         if(path.endsWith('/positions'))return [{id:'sales',external_id:'sales-review',display_name:'销售复核岗',revision:6}]
+        if(path.endsWith('/conditions'))return location.search?[{id:'request',revision:4,department:'财务部',requester:'admin-02',mine:location.search==='?mine'}]:[]
         return rows
       }
       createApp(RoleConditions,{base:'applications/demo/groups',role,api}).use(createI18n({legacy:false,locale:'zh',messages:{zh}})).mount('#app')
@@ -44,6 +45,18 @@ try{
   await page.locator('.apply').click()
   assert.deepEqual(await page.evaluate(()=>window.last),{path:'applications/demo/groups/orders/conditions',
     data:{revision:4,department:'财务部',position:'sales',position_revision:6,clear:false}})
+  await page.goto(vite.resolvedUrls.local[0]+'?peer')
+  const approve=page.getByText('批准并生效',{exact:true})
+  await approve.waitFor()
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/review390.png'})
+  await page.setViewportSize({width:960,height:925})
+  if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/review960.png'})
+  await approve.click()
+  assert.deepEqual(await page.evaluate(()=>window.last),{path:'applications/demo/groups/orders/conditions/request',data:{approve:true}})
+  await page.goto(vite.resolvedUrls.local[0]+'?mine')
+  await page.getByText('撤回',{exact:true}).waitFor()
+  assert.equal(await approve.count(),0)
   console.log('Role checks, responsive layout and versioned save passed')
 }finally{
   await browser.close()

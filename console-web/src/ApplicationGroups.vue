@@ -2,7 +2,7 @@
 import RoleConditions from './RoleConditions.vue'
 import {computed, onMounted, ref} from 'vue'
 import {useI18n} from 'vue-i18n'
-type Group = {id:string;name:string;revision:number;enabled:boolean;scopes:string;members:number;directory_group_id:string|null}
+type Group = {pending_review?:boolean;id:string;name:string;revision:number;enabled:boolean;scopes:string;members:number;directory_group_id:string|null}
 type Binding = {agent_id:string;app_id:string;local_subject:string;group_id:string|null;assignment_revision:number;enabled:boolean;scopes:string}
 const props=defineProps<{app:string;api:(path:string,method?:string,body?:unknown)=>Promise<any>}>()
 const {t}=useI18n()
@@ -82,7 +82,7 @@ async function submit(assign:boolean){
    <tbody><tr v-for="g in groups" :key="g.id">
     <td>{{g.name}}</td><td>{{g.scopes}}</td><td>{{t(String(g.enabled))}}</td><td>{{g.members}}</td><td>{{g.revision}}</td>
     <td><button v-if="g.directory_group_id" @click="reconcile(g)" :disabled="busy">{{t('membershipCheck')}}</button>
-    <button @click="role=g" :disabled="busy">{{t('rcTitle')}}</button>
+    <button @click="role=g" :disabled="busy">{{t(g.pending_review?'rcPending':'rcTitle')}}</button>
     <button @click="reset(g)" :disabled="busy">{{t('editRoute')}}</button></td>
    </tr></tbody>
   </table></div>
