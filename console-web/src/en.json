@@ -527,6 +527,8 @@
   "rcLoss": "Lost",
   "rcSame": "Unchanged",
   "rcCompare": "Current → Proposed",
+  "rcRefresh": "Refresh preview",
+  "rcVerify": "Approval rechecks bindings and employee revisions. Refresh and review again if they change.",
   "rcHint": "All conditions must match. Department is exact and position requires direct membership. Configured conditions exclude agents without an owner.",
   "rcDepartment": "Owner department",
   "rcAny": "Unrestricted",

@@ -12,25 +12,37 @@ const pending=ref<{id:string,requester:string,mine:boolean,revision:number,depar
 const stale=computed(()=>pending.value && (pending.value.revision!==props.role.revision ||
  (pending.value.position_id && !positions.value.some(p=>p.id===pending.value?.position_id && p.revision===pending.value.position_revision))))
 const eligible=(value:string)=>value==='MATCH'||value==='UNRESTRICTED'
-const impact=computed(()=>pending.value && !stale.value &&
+const stamp=ref('')
+const impact=computed(()=>pending.value && stamp.value && !stale.value &&
  rows.value.every(r=>r.review_id===pending.value?.id && r.proposed) ?
  rows.value.map(r=>({...r,delta:Number(eligible(r.proposed!))-Number(eligible(r.eligibility))}))
  .sort((a,b)=>b.delta-a.delta) : null)
 const busy=ref(true),error=ref(false)
 const changed=computed(()=>dept.value!==(props.role.required_department||'')||job.value!==(props.role.position_group_id||''))
 const path=props.base+'/'+props.role.id
-onMounted(async()=>{
+onMounted(load)
+async function load(){
+ busy.value=true
+ error.value=false
+ stamp.value=''
+ rows.value=[]
  try{
-  const [options,checks,requests]=await Promise.all([props.api(props.base+'/positions'),props.api(path+'/eligibility'),props.api(path+'/conditions')])
-  positions.value=options;rows.value=checks;pending.value=requests[0]
+  const [options,requests]=await Promise.all([props.api(props.base+'/positions'),props.api(path+'/conditions')])
+  positions.value=options
+  pending.value=requests[0]
+  if(pending.value){
+   const preview=await props.api(path+'/conditions/'+pending.value.id+'/preview')
+   rows.value=preview.rows
+   stamp.value=preview.stamp
+  }else rows.value=await props.api(path+'/eligibility')
  }catch{error.value=true}
  finally{busy.value=false}
-})
+}
 async function decide(approve:boolean){
- if(!pending.value||busy.value||!confirm(t(approve?'rcApprove':pending.value.mine?'rcWithdraw':'rcReject')+'?'))return
+ if(!pending.value||busy.value||(approve&&!impact.value)||!confirm(t(approve?'rcApprove':pending.value.mine?'rcWithdraw':'rcReject')+'?'))return
  busy.value=true
  try{
-  await props.api(path+'/conditions/'+pending.value.id,'POST',{approve})
+  await props.api(path+'/conditions/'+pending.value.id,'POST',approve?{approve,stamp:stamp.value}:{approve})
   emit('saved')
  }catch{error.value=true}
  finally{busy.value=false}
@@ -63,7 +75,9 @@ async function save(){
     <b v-for="d in [1,-1,0]" :key="d" :class="{gain:d===1,loss:d===-1}">{{t(d===1?'rcGain':d===-1?'rcLoss':'rcSame')}} · {{impact.filter(r=>r.delta===d).length}}</b>
    </div>
   </template>
-  <p v-else role="alert">{{t('rcError')}}</p>
+  <p v-else-if="!busy && !error" role="alert">{{t('rcError')}}</p>
+  <p>{{t('rcVerify')}}</p>
+  <button :disabled="busy" @click="load">{{t('rcRefresh')}}</button>
   <button v-if="!pending.mine" class="apply" :disabled="busy||error||!impact" @click="decide(true)">{{t('rcApprove')}}</button>
   <button :disabled="busy||error" @click="decide(false)">{{t(pending.mine?'rcWithdraw':'rcReject')}}</button>
  </section>

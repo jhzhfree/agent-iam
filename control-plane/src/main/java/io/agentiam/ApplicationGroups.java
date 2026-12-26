@@ -76,18 +76,49 @@ public class ApplicationGroups {
 
     @GetMapping("/{group}/eligibility")
     List<Map<String,Object>> eligibility(@PathVariable UUID app,@PathVariable UUID group){
-        return api.db.queryForList("""
+        return api.db.queryForList(IMPACT_QUERY + """
+            SELECT agent_id,name,eligibility,review_id,proposed FROM impact ORDER BY name,agent_id
+            """,app,group);
+    }
+
+    private static final String IMPACT_QUERY="""
+        WITH impact AS (
             SELECT r.agent_id,a.name,r.eligibility,q.id AS review_id,
                    CASE WHEN q.id IS NOT NULL THEN
                      role_check(q.department,q.position_id,u.id,u.active,u.department,u.revision)
-                   END AS proposed
+                   END AS proposed,b.owner_id,b.assignment_revision,b.enabled,b.scopes,u.revision AS employee_revision
             FROM role_eligibility r
             JOIN binding b ON b.app_id=r.app_id AND b.agent_id=r.agent_id
             LEFT JOIN directory_user u ON u.id=b.owner_id
             LEFT JOIN role_review q ON q.app_id=r.app_id AND q.group_id=r.group_id
-            JOIN agent a ON a.id=r.agent_id WHERE r.app_id=? AND r.group_id=? ORDER BY a.name,r.agent_id
-            """,app,group);
+            JOIN agent a ON a.id=r.agent_id WHERE r.app_id=? AND r.group_id=?
+        )
+        """;
+
+    // Include the request ID even for an empty group. Never expose owner or scope data.
+    private static final String PREVIEW_QUERY=IMPACT_QUERY+"""
+        , snapshot AS (
+          SELECT encode(sha256(convert_to(jsonb_build_array(CAST(? AS uuid),
+                   jsonb_agg(to_jsonb(i) ORDER BY agent_id))::text,'UTF8')),'hex') AS stamp
+          FROM impact i
+        )
+        """;
+
+    @GetMapping("/{group}/conditions/{id}/preview")
+    Preview preview(@PathVariable UUID app,@PathVariable UUID group,@PathVariable UUID id){
+        var rows=api.db.queryForList(PREVIEW_QUERY+"""
+            SELECT s.stamp,i.agent_id,i.name,i.eligibility,i.review_id,i.proposed
+            FROM snapshot s LEFT JOIN impact i ON true
+            WHERE EXISTS (SELECT FROM role_review WHERE app_id=? AND group_id=? AND id=?)
+            ORDER BY i.name,i.agent_id
+            """,app,group,id,app,group,id);
+        if(rows.isEmpty())throw conflict();
+        String stamp=(String)rows.getFirst().get("stamp");
+        rows.forEach(row->row.remove("stamp"));
+        return new Preview(stamp,rows.getFirst().get("agent_id")==null?List.of():rows);
     }
+
+    record Preview(String stamp,List<Map<String,Object>> rows) {}
 
     @PutMapping("/{group}/conditions")
     @Transactional
@@ -124,7 +155,7 @@ public class ApplicationGroups {
             """,admin.getSubject(),app,group);
     }
 
-    record Decision(Boolean approve) {}
+    record Decision(Boolean approve,String stamp) {}
 
     @PostMapping("/{group}/conditions/{id}")
     @Transactional
@@ -140,14 +171,15 @@ public class ApplicationGroups {
         boolean mine=admin.getSubject().equals(r.get("requester"));
         String event=mine?"ROLE_CHANGE_WITHDRAWN":"ROLE_CHANGE_REJECTED";
         if(decision.approve()){
-            if(mine)throw conflict();
+            if(mine||decision.stamp()==null)throw conflict();
             if(r.get("position_id")!=null && api.db.queryForList("""
                 SELECT id FROM directory_group WHERE id=? AND revision=? FOR SHARE
                 """,r.get("position_id"),r.get("position_revision")).isEmpty())throw conflict();
-            if(api.db.update("""
+            if(api.db.update(PREVIEW_QUERY+"""
                 UPDATE application_group SET required_department=?,position_group_id=?,revision=revision+1
                 WHERE app_id=? AND id=? AND revision=?
-                """,r.get("department"),r.get("position_id"),app,group,r.get("revision"))!=1)throw conflict();
+                    AND (SELECT stamp FROM snapshot)=?
+                """,app,group,id,r.get("department"),r.get("position_id"),app,group,r.get("revision"),decision.stamp())!=1)throw conflict();
             event="ROLE_CHANGE_APPROVED";
         }
         api.db.update("DELETE FROM role_review WHERE id=?",id);

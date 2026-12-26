@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V5.11 批准前复核预览版本](docs/zh-CN/role.md#117-批准前复核预览版本)
 - [V5.10 角色条件影响预览](docs/zh-CN/role.md#116-角色条件影响预览)
 - [V5.9 角色条件双人复核](docs/zh-CN/role.md#115-角色条件双人复核)
 - [V5.8 应用角色与岗位条件](docs/zh-CN/role.md)

@@ -522,11 +522,12 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
     const [item]=await manage(path,'GET',undefined,reviewer)
     assert.equal(item.mine,false)
     assert.equal(item.id,pending)
-    const [preview]=await manage(rolePath+'/eligibility','GET',undefined,reviewer)
+    const {stamp,rows:[preview]}=await manage(path+'/'+pending+'/preview','GET',undefined,reviewer)
     assert.equal(preview.review_id,pending)
     assert.equal(preview.proposed,data.clear?'UNRESTRICTED':data.position?'MATCH':'DEPARTMENT')
-    await assert.rejects(manage(path+'/'+pending,'POST',{approve:true}),/409/)
-    await manage(path+'/'+pending,'POST',{approve:true},reviewer)
+    await assert.rejects(manage(path+'/'+pending,'POST',{approve:true,stamp}),/409/)
+    await assert.rejects(manage(path+'/'+pending,'POST',{approve:true,stamp:'obsolete'},reviewer),/409/)
+    await manage(path+'/'+pending,'POST',{approve:true,stamp},reviewer)
   }
   const roleVersion=requirement.revision+2
   await reviewRole({department:'unassigned-department',revision:roleVersion})
