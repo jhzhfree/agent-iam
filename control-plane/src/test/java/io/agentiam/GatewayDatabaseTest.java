@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -145,6 +145,27 @@ class GatewayDatabaseTest {
                 assertThrows(ResponseStatusException.class,()->groups.assign(app,nextId,agent,oldAssignment,admin));
                 groups.assign(app,nextId,agent,new ApplicationGroups.Assignment(1L,1L),admin);
                 assertEquals(nextId+":2:1",((Map<?,?>)api.verify(app,secret,request)).get("assignment_version"));
+                UUID position=UUID.randomUUID(),employee=UUID.randomUUID();
+                db.update("INSERT INTO directory_group(id,external_id,display_name) VALUES (?,'job','Analyst')",position);
+                db.update("INSERT INTO directory_user(id,external_id,user_name,department,active) VALUES (?,'employee','alice','Sales',true)",employee);
+                var gate=new ApplicationGroups.Conditions(1,"Sales",position,1L,false);
+                groups.conditions(app,nextId,gate,admin);
+                assertThrows(ResponseStatusException.class,()->groups.conditions(app,nextId,gate,admin));
+                denied.run();
+                assertEquals("UNLINKED",groups.eligibility(app,nextId).getFirst().get("eligibility"));
+                db.update("UPDATE binding SET owner_id=? WHERE app_id=?",employee,app);
+                denied.run();
+                assertEquals("POSITION",groups.eligibility(app,nextId).getFirst().get("eligibility"));
+                db.update("INSERT INTO directory_member VALUES(?,?,1)",position,employee);
+                assertEquals(nextId+":2:2",((Map<?,?>)api.verify(app,secret,request)).get("assignment_version"));
+                db.update("UPDATE directory_user SET department='Finance' WHERE id=?",employee);
+                denied.run();
+                assertEquals("DEPARTMENT",groups.eligibility(app,nextId).getFirst().get("eligibility"));
+                db.update("UPDATE directory_user SET department='Sales',revision=2 WHERE id=?",employee);
+                denied.run();
+                assertThrows(ResponseStatusException.class,()->api.grant(agent,app,"DPOP"));
+                groups.conditions(app,nextId,new ApplicationGroups.Conditions(2,null,null,null,true),admin);
+                db.update("UPDATE binding SET owner_id=NULL WHERE app_id=?",app);
                 api.revokeBinding(agent,app,admin);
                 denied.run();
                 api.bind(agent,app,Map.of("local_subject","alice","scopes",scope+" export"),admin);

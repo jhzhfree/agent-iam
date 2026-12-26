@@ -512,5 +512,20 @@
   "cpCONNECTOR_ARCHIVED": "Archived",
   "cpCONNECTOR_SAVED": "Saved",
   "cpCONNECTOR_RESTORED": "Restored",
-  "cpBASELINE": "Migration snapshot"
+  "cpBASELINE": "Migration snapshot",
+  "rcTitle": "Role conditions",
+  "rcConfirm": "Update the role and advance its revision? Empty conditions remove both restrictions.",
+  "rcHint": "All conditions must match. Department is exact and position requires direct membership. Configured conditions exclude agents without an owner.",
+  "rcDepartment": "Owner department",
+  "rcAny": "Unrestricted",
+  "rcPosition": "Position group",
+  "rcApply": "Save role conditions",
+  "rcError": "Refresh groups and check directory revisions.",
+  "rcCurrent": "Current conditions only, excluding other authorization checks",
+  "rcMATCH": "Matched",
+  "rcUNRESTRICTED": "Unrestricted",
+  "rcUNLINKED": "No owner",
+  "rcINACTIVE": "Inactive user",
+  "rcDEPARTMENT": "Department mismatch",
+  "rcPOSITION": "Position missing or outdated"
 }

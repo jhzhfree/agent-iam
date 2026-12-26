@@ -1,0 +1,61 @@
+<script setup lang="ts">
+import {computed,onMounted,ref} from 'vue'
+import {useI18n} from 'vue-i18n'
+type Role={id:string,name:string,revision:number,required_department?:string,position_group_id?:string}
+type Position={id:string,display_name:string,external_id:string,revision:number}
+const props=defineProps<{base:string,role:Role,api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
+const emit=defineEmits<{saved:[],close:[]}>()
+const {t}=useI18n()
+const dept=ref(props.role.required_department||''),job=ref(props.role.position_group_id||'')
+const positions=ref<Position[]>([]),rows=ref<{agent_id:string,name:string,eligibility:string}[]>([])
+const busy=ref(true),error=ref(false)
+const changed=computed(()=>dept.value!==(props.role.required_department||'')||job.value!==(props.role.position_group_id||''))
+const path=props.base+'/'+props.role.id
+onMounted(async()=>{
+ try{
+  const [options,checks]=await Promise.all([props.api(props.base+'/positions'),props.api(path+'/eligibility')])
+  positions.value=options;rows.value=checks
+ }catch{error.value=true}
+ finally{busy.value=false}
+})
+async function save(){
+ if(!changed.value||busy.value||!confirm(t('rcConfirm')))return
+ busy.value=true
+ try{
+  await props.api(path+'/conditions','PUT',{revision:props.role.revision,department:dept.value,position:job.value||null,
+    position_revision:positions.value.find(p=>p.id===job.value)?.revision,clear:!dept.value&&!job.value})
+  emit('saved')
+ }catch{error.value=true}
+ finally{busy.value=false}
+}
+</script>
+<template>
+<div id="role-conditions">
+ <div class="line"><b>{{t('rcTitle')}} · {{role.name}} · v{{role.revision}}</b><button @click="emit('close')">{{t('close')}}</button></div>
+ <p>{{t('rcHint')}}</p>
+ <div class="rules">
+  <label>{{t('rcDepartment')}}<input v-model.trim="dept" :disabled="busy" maxlength="128" :placeholder="t('rcAny')"></label>
+  <label>{{t('rcPosition')}}<select v-model="job" :disabled="busy"><option value="">{{t('rcAny')}}</option><option v-for="p in positions" :key="p.id" :value="p.id">{{p.display_name}} · {{p.external_id}}</option></select></label>
+ </div>
+ <button class="apply" :disabled="busy||error||!changed" @click="save">{{t('rcApply')}}</button>
+ <p role="alert" v-if="error">{{t('rcError')}}</p>
+ <h4>{{t('rcCurrent')}} · {{rows.length}}</h4>
+ <div v-for="r in rows" :key="r.agent_id" class="line member">
+  <span>{{r.name}}<small>{{r.agent_id}}</small></span>
+  <strong :class="{pass:r.eligibility==='MATCH'||r.eligibility==='UNRESTRICTED'}">{{t('rc'+r.eligibility)}}</strong>
+ </div>
+</div>
+</template>
+<style scoped>
+#role-conditions{background:linear-gradient(125deg,#eefaf6,#eef4fc);border:1px solid #b7ded7;border-radius:15px;padding:20px;margin:15px 0;overflow-wrap:anywhere;color:#153752}
+.line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+.rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.rules label,.rules select,.rules input{width:100%;min-width:0;display:block}
+p,small{font-size:13px;color:#466079;line-height:1.65}
+small{display:block}
+.member{border-radius:10px;background:white;margin-top:8px;padding:12px}
+strong,[role=alert]{color:#a04709}
+.pass{color:#087469}
+.apply{background:#08695f;color:white;margin-top:14px}
+@media(max-width:680px){.rules{grid-template-columns:1fr}}
+</style>

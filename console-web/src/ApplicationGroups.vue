@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RoleConditions from './RoleConditions.vue'
 import {computed, onMounted, ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 type Group = {id:string;name:string;revision:number;enabled:boolean;scopes:string;members:number;directory_group_id:string|null}
@@ -6,6 +7,7 @@ type Binding = {agent_id:string;app_id:string;local_subject:string;group_id:stri
 const props=defineProps<{app:string;api:(path:string,method?:string,body?:unknown)=>Promise<any>}>()
 const {t}=useI18n()
 const base='applications/'+props.app+'/groups'
+const role=ref<Group>()
 const groups=ref<Group[]>([]),bindings=ref<Binding[]>([])
 const name=ref(''),scopes=ref(''),enabled=ref(true),editing=ref<Group>()
 const selected=ref(''),agent=ref(''),busy=ref(false),error=ref('')
@@ -31,6 +33,7 @@ async function reconcile(group:Group){
   finally{busy.value=false}
 }
 async function load(){
+  role.value=undefined
   report.value=undefined
   busy.value=true
   error.value=''
@@ -79,9 +82,11 @@ async function submit(assign:boolean){
    <tbody><tr v-for="g in groups" :key="g.id">
     <td>{{g.name}}</td><td>{{g.scopes}}</td><td>{{t(String(g.enabled))}}</td><td>{{g.members}}</td><td>{{g.revision}}</td>
     <td><button v-if="g.directory_group_id" @click="reconcile(g)" :disabled="busy">{{t('membershipCheck')}}</button>
+    <button @click="role=g" :disabled="busy">{{t('rcTitle')}}</button>
     <button @click="reset(g)" :disabled="busy">{{t('editRoute')}}</button></td>
    </tr></tbody>
   </table></div>
+  <RoleConditions v-if="role" :key="role.id" :api="api" :role="role" :base="base" @close="role=undefined" @saved="load"/>
   <div v-if="report" class="table">
    <h3>{{report.group.name}} · {{report.group.directory_group_id}}</h3>
    <p>{{t('membershipHint')}}</p>

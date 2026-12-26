@@ -514,6 +514,15 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   await sync(members)
   assert.equal((await manage(groups,'GET'))[0].revision,requirement.revision+2)
   assert.equal(await reconcile(),'MATCH')
+  const rolePath=groups+'/'+group.id
+  const roleVersion=requirement.revision+2
+  await manage(rolePath+'/conditions','PUT',{department:'unassigned-department',revision:roleVersion})
+  assert.equal((await manage(rolePath+'/eligibility','GET'))[0].eligibility,'DEPARTMENT')
+  await assert.rejects(invoke,/Proxy HTTP 403/)
+  await manage(rolePath+'/conditions','PUT',{position:dept.id,position_revision:3,revision:roleVersion+1})
+  assert.equal((await manage(rolePath+'/eligibility','GET'))[0].eligibility,'MATCH')
+  await manage(rolePath+'/conditions','PUT',{clear:true,revision:roleVersion+2})
+  console.log('Role conditions enforced by online gateway authorization')
   console.log('SCIM Groups membership gate, rollback, reconciliation and revision checks passed')
   const reviewer=await login(chromium,dir,'reviewer')
   const catalog=await new Promise((resolve,reject)=>{

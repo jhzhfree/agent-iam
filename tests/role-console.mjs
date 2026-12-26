@@ -1,0 +1,51 @@
+// Isolated component smoke test. Run from agent-iam with the gateway web dependencies installed.
+import assert from 'node:assert/strict'
+import {createServer} from '../console-web/node_modules/vite/dist/node/index.js'
+const {chromium}=await import((process.env.GATEWAY_DIR||'../../ai-governance-gateway')+'/web/node_modules/playwright/index.mjs')
+const vite=await createServer({root:'console-web',server:{hmr:false,host:'127.0.0.1',port:5219}})
+await vite.listen()
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+try{
+  const page=await browser.newPage()
+  page.setDefaultTimeout(10000)
+  page.on('pageerror',e=>console.error(e.message))
+  page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
+  await page.route(vite.resolvedUrls.local[0],route=>route.fulfill({
+    contentType:'text/html',
+    body:`<div id="app"></div><script type="module">
+      import RoleConditions from '/src/RoleConditions.vue'
+      import {createApp} from '/node_modules/.vite/deps/vue.js'
+      import {createI18n} from '/node_modules/.vite/deps/vue-i18n.js'
+      import zh from '/src/zh.json'
+      import '/src/style.css?import'
+      const role={name:'订单审批员',revision:4,id:'orders',required_department:'销售部',position_group_id:'sales'}
+      const rows=['MATCH','POSITION','DEPARTMENT','UNLINKED'].map((eligibility,i)=>({
+        agent_id:'00000000-0000-0000-0000-00000000000'+i,eligibility,
+        name:['订单复核助手','合同助手','客户服务助手','定时对账助手'][i]}))
+      const api=async(path,method,data)=>{
+        if(method==='PUT'){window.last={path,data};return}
+        if(path.endsWith('/positions'))return [{id:'sales',external_id:'sales-review',display_name:'销售复核岗',revision:6}]
+        return rows
+      }
+      createApp(RoleConditions,{base:'applications/demo/groups',role,api}).use(createI18n({legacy:false,locale:'zh',messages:{zh}})).mount('#app')
+    </script>`
+  }))
+  await page.goto(vite.resolvedUrls.local[0])
+  page.on('dialog',d=>d.accept())
+  await page.getByText('条件匹配',{exact:true}).waitFor()
+  assert.equal(await page.locator('.member').count(),4)
+  for(const width of [960,390]){
+    await page.setViewportSize({width,height:925})
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    if(process.env.SHOTS)await page.locator('#role-conditions').screenshot({path:process.env.SHOTS+'/role'+width+'.png'})
+  }
+  assert(await page.locator('.apply').isDisabled())
+  await page.locator('input').fill('财务部')
+  await page.locator('.apply').click()
+  assert.deepEqual(await page.evaluate(()=>window.last),{path:'applications/demo/groups/orders/conditions',
+    data:{revision:4,department:'财务部',position:'sales',position_revision:6,clear:false}})
+  console.log('Role checks, responsive layout and versioned save passed')
+}finally{
+  await browser.close()
+  await vite.close()
+}

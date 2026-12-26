@@ -40,6 +40,9 @@ import java.util.*;
     LEFT JOIN application_group g ON g.app_id=b.app_id AND g.id=b.group_id
     WHERE b.agent_id=? AND b.app_id=? AND b.enabled AND (b.valid_until IS NULL OR b.valid_until>now())
       AND a.enabled AND p.enabled AND (b.owner_id IS NULL OR u.active)
+      AND (b.group_id IS NULL OR EXISTS (
+        SELECT FROM role_eligibility re WHERE re.app_id=b.app_id AND re.agent_id=b.agent_id
+          AND re.group_id=b.group_id AND re.eligibility IN ('MATCH','UNRESTRICTED')))
       AND (g.directory_group_id IS NULL OR EXISTS (
         SELECT 1 FROM organization_path path JOIN directory_member dm ON dm.group_id=path.descendant
         WHERE path.ancestor=g.directory_group_id AND dm.user_id=u.id AND dm.user_revision=u.revision))

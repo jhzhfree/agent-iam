@@ -22,7 +22,7 @@ public class ApplicationGroups {
     @GetMapping
     Object list(@PathVariable UUID app) {
         return api.db.queryForList("""
-            SELECT g.id,g.name,g.scopes,g.enabled,g.revision,g.directory_group_id,count(b.agent_id) AS members
+            SELECT g.id,g.name,g.scopes,g.enabled,g.revision,g.directory_group_id,g.required_department,g.position_group_id,count(b.agent_id) AS members
             FROM application_group g LEFT JOIN binding b
               ON b.app_id=g.app_id AND b.group_id=g.id AND b.enabled
             WHERE g.app_id=? GROUP BY g.app_id,g.id ORDER BY g.name
@@ -63,6 +63,46 @@ public class ApplicationGroups {
         api.audit(body.enabled()?"GROUP_UPDATED":"GROUP_SUSPENDED",admin.getSubject(),
                   app+":"+group+":"+row.get("revision"));
         return row;
+    }
+
+    record Conditions(long revision,String department,UUID position,Long position_revision,boolean clear) {}
+
+    @GetMapping("/positions")
+    Object positions(@PathVariable UUID app){
+        api.one("SELECT id FROM application WHERE id=?",app);
+        return api.db.queryForList("SELECT id,display_name,external_id,revision FROM directory_group ORDER BY display_name,id");
+    }
+
+    @GetMapping("/{group}/eligibility")
+    List<Map<String,Object>> eligibility(@PathVariable UUID app,@PathVariable UUID group){
+        return api.db.queryForList("""
+            SELECT r.agent_id,a.name,r.eligibility FROM role_eligibility r
+            JOIN agent a ON a.id=r.agent_id WHERE r.app_id=? AND r.group_id=? ORDER BY a.name,r.agent_id
+            """,app,group);
+    }
+
+    @PutMapping("/{group}/conditions")
+    @Transactional
+    Object conditions(@PathVariable UUID app,@PathVariable UUID group,@RequestBody Conditions c,
+                      @AuthenticationPrincipal Jwt admin){
+        String dept=c.department()==null?null:c.department().strip();
+        if(dept!=null&&dept.isEmpty())dept=null;
+        if(c.revision()<1||(dept!=null&&dept.length()>128)||c.clear()!=(dept==null&&c.position()==null))
+            throw Api.bad();
+        if(c.position()!=null){
+            var position=api.one("SELECT revision FROM directory_group WHERE id=? FOR SHARE",c.position());
+            if(!position.get("revision").equals(c.position_revision()))throw conflict();
+        }
+        var rows=api.db.queryForList("""
+            UPDATE application_group SET required_department=?,position_group_id=?,revision=revision+1
+            WHERE app_id=? AND id=? AND revision=?
+              AND (required_department IS DISTINCT FROM ? OR position_group_id IS DISTINCT FROM ?)
+            RETURNING revision
+            """,dept,c.position(),app,group,c.revision(),dept,c.position());
+        if(rows.isEmpty())throw conflict();
+        api.audit(c.clear()?"ROLE_CONDITIONS_CLEARED":"ROLE_CONDITIONS_UPDATED",admin.getSubject(),
+            app+":"+group+":"+rows.getFirst().get("revision"));
+        return rows.getFirst();
     }
 
     record Assignment(Long assignment_revision,Long group_revision) {}

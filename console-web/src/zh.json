@@ -512,5 +512,20 @@
   "cpCONNECTOR_ARCHIVED": "归档",
   "cpCONNECTOR_SAVED": "保存",
   "cpCONNECTOR_RESTORED": "恢复",
-  "cpBASELINE": "升级基线"
+  "cpBASELINE": "升级基线",
+  "rcTitle": "角色条件",
+  "rcConfirm": "立即变更角色条件并更新组版本？清空条件将移除部门和岗位限制。",
+  "rcHint": "条件同时生效。部门按目录属性精确匹配，岗位须为直接成员。无所属用户的智能体无法满足已配置条件。",
+  "rcDepartment": "所属用户的部门",
+  "rcAny": "不限",
+  "rcPosition": "岗位目录组",
+  "rcApply": "保存角色条件",
+  "rcError": "请刷新应用组并核对条件与目录版本。",
+  "rcCurrent": "当前角色条件核查（不含其他授权检查）",
+  "rcMATCH": "条件匹配",
+  "rcUNRESTRICTED": "未限制",
+  "rcUNLINKED": "未关联用户",
+  "rcINACTIVE": "用户已停用",
+  "rcDEPARTMENT": "部门不符",
+  "rcPOSITION": "缺少有效岗位"
 }
