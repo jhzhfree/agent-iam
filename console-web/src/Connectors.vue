@@ -3,7 +3,7 @@ import {computed,ref,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {parseCatalog,destination,type Catalog} from './connectors'
 const props=defineProps<{scope:string}>()
-const emit=defineEmits<{invalidate:[],apply:[endpoint:string,name:string,args:string]}>()
+const emit=defineEmits<{invalidate:[],apply:[endpoint:string,name:string,args:string,auth:string]}>()
 const {t}=useI18n()
 const catalog=ref<Catalog>(),base=ref(''),name=ref(''),error=ref(false),diff=ref('')
 const changes=ref<string[]>([]),fileName=ref('')
@@ -19,7 +19,7 @@ function invalidate(){
 watch([name,base],invalidate)
 function apply(){
  if(!entry.value||!url.value||!compatible.value)return
- emit('apply',url.value,entry.value.name,JSON.stringify(entry.value.args))
+ emit('apply',url.value,entry.value.name,JSON.stringify(entry.value.args),entry.value.auth)
  applied.value=true
 }
 async function read(event:Event){
@@ -63,7 +63,7 @@ async function read(event:Event){
    <label>{{t(catalog.kind==='api'?'cnBase':'obEndpoint')}}<input id="cnBase" v-model.trim="base" placeholder="https://erp.example.org"></label>
    <div v-if="entry" class="preview">
     <b>{{scope}} → {{entry.name}}</b><div>{{url||'—'}}</div>
-    <div>Bearer · SEC_UPSTREAM_{{scope.split(':')[2]}}</div>
+    <div>{{entry.auth}} · SEC_UPSTREAM_{{scope.split(':')[2]}}</div>
     <div v-for="(values,key) in entry.args" :key="key">{{key}} · {{values.join(' / ')}}</div>
    </div>
    <button id="cnApply" :disabled="!url||!entry" @click="apply">{{t('cnApply')}}</button>

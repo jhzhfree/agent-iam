@@ -1,5 +1,5 @@
 // Parse only the subset expressible by the gateway's fixed argument allowlist.
-export type Entry={name:string,path:string,args:Record<string,string[]>}
+export type Entry={auth:string,name:string,path:string,args:Record<string,string[]>}
 export type Catalog={kind:'api'|'mcp',items:Entry[],skipped:number}
 const object=(x:any)=>x!==null&&typeof x==='object'&&!Array.isArray(x)
 function fields(schema:any){
@@ -19,32 +19,37 @@ function fields(schema:any){
  }
  return JSON.stringify(args).length<=8192?args:null
 }
-function bearer(doc:any,op:any){
+function authentication(doc:any,op:any){
  const list=op.security??doc.security
- if(list===undefined)return true
- return Array.isArray(list)&&list.some(rule=>{
-  if(!object(rule)||Object.keys(rule).length!==1)return false
+ if(list===undefined)return 'bearer'
+ if(!Array.isArray(list))return ''
+ for(const rule of list){
+  if(!object(rule)||Object.keys(rule).length!==1)continue
   const key=Object.keys(rule)[0],scheme=doc.components?.securitySchemes?.[key]
-  return Array.isArray(rule[key])&&!rule[key].length&&scheme?.type==='http'&&scheme.scheme?.toLowerCase()==='bearer'
- })
+  if(!Array.isArray(rule[key])||rule[key].length)continue
+  if(scheme?.type==='http'&&scheme.scheme?.toLowerCase()==='bearer')return 'bearer'
+  if(scheme?.type==='apiKey'&&scheme.in==='header'&&scheme.name?.toLowerCase()==='x-api-key')return 'api_key'
+  if(scheme?.type==='oauth2'&&object(scheme.flows?.clientCredentials))return 'oauth2'
+ }
+ return ''
 }
 export function parseCatalog(doc:any):Catalog{
  const items:Entry[]=[],names=new Set<string>()
  let skipped=0
- function add(name:any,path:string,schema:any){
+ function add(name:any,path:string,schema:any,auth='bearer'){
   const args=fields(schema)
   if(typeof name!=='string'||! /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(name)||!args){skipped++;return}
   if(names.has(name)||items.length>=500)throw Error()
-  names.add(name);items.push({name,path,args})
+  names.add(name);items.push({name,path,args,auth})
  }
  if(/^3\.[01]\.\d+$/.test(doc?.openapi)&&object(doc.paths)){
   for(const [path,p] of Object.entries<any>(doc.paths)){
    if(!object(p))throw Error()
    for(const method of Object.keys(p).filter(k=>/^(get|post|put|patch|delete|head|options|trace)$/.test(k))){
-    const op=p[method]
+    const op=p[method],auth=object(op)?authentication(doc,op):''
     if(method!=='post'||!object(op)||!/^(\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)+$/.test(path)||
-       p.$ref||op.$ref||p.parameters?.length||op.parameters?.length||!bearer(doc,op)){skipped++;continue}
-    add(op.operationId,path,op.requestBody?.content?.['application/json']?.schema)
+       p.$ref||op.$ref||p.parameters?.length||op.parameters?.length||!auth){skipped++;continue}
+    add(op.operationId,path,op.requestBody?.content?.['application/json']?.schema,auth)
    }
   }
   return {kind:'api',items,skipped}

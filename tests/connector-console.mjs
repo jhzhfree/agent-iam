@@ -34,7 +34,7 @@ try{
   await page.fill('#cnBase','https://example.org/mcp')
   await page.click('#cnApply')
   assert.deepEqual(await page.evaluate(()=>window.draft),
-    ['https://example.org/mcp','orders.search','{"state":["new","open"]}'])
+    ['https://example.org/mcp','orders.search','{"state":["new","open"]}','bearer'])
   await page.fill('#cnBase','https://changed.example.org/mcp')
   assert.equal(await page.evaluate(()=>window.draft),null)
   await page.setViewportSize({width:390,height:840})

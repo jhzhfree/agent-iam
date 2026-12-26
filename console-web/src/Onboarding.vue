@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConnectorProfile from './ConnectorProfile.vue'
 import Connectors from './Connectors.vue'
 import Releases from './Releases.vue'
 import {computed,ref,onMounted} from 'vue'
@@ -15,13 +16,20 @@ const kind=computed(()=>scope.value.split(':')[1]),alias=computed(()=>scope.valu
 const textOnly=computed(()=>['llm','agent'].includes(kind.value))
 const route=computed(()=>binding.value?.routes.find(r=>r.scope===scope.value))
 const key=(p:Pair)=>p.app_id+'/'+p.agent_id
+const auth=ref('bearer')
+function restore(p:{endpoint:string,target:string,resource:string,auth:string}){
+ resetRoute()
+ auth.value=p.auth;endpoint.value=p.endpoint;target.value=p.target;resource.value=p.resource
+ action.value='';args.value=''
+}
 function resetRoute(){
+ auth.value='bearer'
  action.value=kind.value==='agent'?'write':'read'
  mode.value='';target.value='';resource.value='';endpoint.value='';args.value='{}';version.value='1';sensitive.value=true
 }
-function applyConnector(url:string,name:string,values:string){
+function applyConnector(url:string,name:string,values:string,method:string){
  resetRoute()
- endpoint.value=url;target.value=name;resource.value=alias.value;args.value=values
+ auth.value=method;endpoint.value=url;target.value=name;resource.value=alias.value;args.value=values
  action.value=''
 }
 function clear(){step.value=1;binding.value=undefined;scope.value='';resetRoute();error.value='';spiffe.value=''}
@@ -81,7 +89,7 @@ async function download(){
    binding.value=fresh
   }
   const manifest={tenant_id:tenant.value,app_id:b.app_id,agent_id:b.agent_id,local_subject:b.local_subject,spiffe_id:spiffe.value,verify_url:verify.value,audience:b.audience,
-   operations:[{kind:kind.value,alias:alias.value,execution_mode:mode.value,endpoint:endpoint.value,target:target.value,resource:resource.value,action:action.value,version:version.value,sensitive:sensitive.value,arguments:argumentsMap.value}]}
+   operations:[{kind:kind.value,auth:textOnly.value?undefined:auth.value,alias:alias.value,execution_mode:mode.value,endpoint:endpoint.value,target:target.value,resource:resource.value,action:action.value,version:version.value,sensitive:sensitive.value,arguments:argumentsMap.value}]}
   const url=URL.createObjectURL(new Blob([JSON.stringify(manifest,null,2)],{type:'application/json'}))
   const a=document.createElement('a');a.href=url;a.download='business-tools.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
  }catch{error.value=t('obDenied')}
@@ -120,13 +128,14 @@ async function download(){
    <label>{{t('obAction')}}<select id="obAction" :disabled="textOnly" v-model="action"><option disabled value="">—</option><option>read</option><option>write</option><option>delete</option></select></label>
    <label><input type="checkbox" v-model="sensitive"> {{t('obSensitive')}}</label>
   </div>
+  <ConnectorProfile v-if="binding&&scope&&!textOnly" :key="scope" v-model="auth" :api="api" :path="'applications/'+binding.app_id+'/connectors/'+binding.agent_id+'/'+scope" :alias="alias" :endpoint="endpoint" :target="target" :resource="resource" @restore="restore"/>
   <label v-if="!textOnly">{{t('obArgs',{sample:'{"state":["open"]}',empty:'{}'})}}<textarea id="obArgs" v-model="args" maxlength="8192" rows="3"/></label>
   <p v-if="!argumentsMap" role="alert">{{t('obInvalid')}}</p>
   <small>{{t('obTLS')}}</small>
   <div class="ob-bar"><button @click="step=1">{{t('obBack')}}</button><button class="primary" :disabled="!operationOK" @click="step=3">{{t('obNext')}} →</button></div>
  </section>
  <section v-else-if="binding">
-  <b>{{scope}} · {{t('ob_'+mode)}}</b><p>{{binding.local_subject}} → {{target}} · {{action}} · {{resource}} / {{version}}</p>
+  <b>{{scope}} · {{t('ob_'+mode)}} {{textOnly?'':'· '+auth}}</b><p>{{binding.local_subject}} → {{target}} · {{action}} · {{resource}} / {{version}}</p>
   <div v-for="[k,ok] in checks" :key="k" class="check"><span>{{t(k)}}</span><b :class="{ok}">{{ok?t('obMatch'):t('obGap')}}</b></div>
   <p>{{t('obDraft')}}</p><code>go run ./cmd/register-tools &lt; business-tools.json &gt; bundle.json</code>
   <div class="ob-bar"><button :disabled="busy" @click="step=2">{{t('obBack')}}</button><button @click="$emit('inspect',binding.app_id)">{{t('obInspect')}}</button><button id="obExport" class="primary" :disabled="busy" @click="download">{{t('obExport')}}</button></div>

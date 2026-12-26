@@ -11,7 +11,7 @@ manifest.operations=['catalog-openapi','catalog-mcp'].map((name,index)=>{
  assert.equal(catalog.skipped,0)
  const item=catalog.items[0],alias=index?'search':'orders'
  return {kind:catalog.kind,alias,execution_mode:index?'autonomous':'on_behalf_of',
-  target:item.name,endpoint:destination(index?'https://erp.example.org/mcp':'https://erp.example.org/agent',item.path),
+  auth:item.auth,target:item.name,endpoint:destination(index?'https://erp.example.org/mcp':'https://erp.example.org/agent',item.path),
   action:'read',version:'1',resource:alias,sensitive:true,arguments:item.args}
 })
 const bundle=JSON.parse(execFileSync('go',['run','./cmd/register-tools'],{cwd,input:JSON.stringify(manifest)}))

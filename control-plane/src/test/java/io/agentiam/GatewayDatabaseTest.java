@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -48,6 +48,19 @@ class GatewayDatabaseTest {
                 db.update("INSERT INTO agent(id,name,mode) VALUES (?,'bot','BOTH')",agent);
                 db.update("INSERT INTO application(id,name,resource,mode,verifier_hash) VALUES (?,'proxy',?,'BOTH',?)",app,audience,api.digest(secret));
                 api.bind(agent,app,Map.of("local_subject","alice","scopes",scope),admin);
+                var connectors=new Connectors(api);
+                var key="proxy:api:orders";
+                var profile=new Connectors.Profile("https://erp.example/orders","list","orders","oauth2",0);
+                assertThrows(ResponseStatusException.class,()->connectors.save(app,agent,key,profile,admin));
+                db.update("UPDATE binding SET scopes=?",scope+" "+key);
+                assertThrows(ResponseStatusException.class,()->connectors.save(app,agent,key,new Connectors.Profile(
+                    "https://erp.example/orders?token=bad","list","orders","api_key",0),admin));
+                connectors.save(app,agent,key,profile,admin);
+                assertThrows(ResponseStatusException.class,()->connectors.save(app,agent,key,profile,admin));
+                assertEquals("oauth2",((Map<?,?>)connectors.read(app,agent,key)).get("auth"));
+                connectors.archive(app,agent,key,1,admin);
+                assertNull(((Map<?,?>)connectors.read(app,agent,key)).get("endpoint"));
+                db.update("UPDATE binding SET scopes=?",scope);
                 var setup=new Operations(api);
                 assertEquals(1,setup.workloads().size());
                 var assets=new Assets(api);

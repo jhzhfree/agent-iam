@@ -57,7 +57,7 @@ function display(key:string,value:any){if(value===null||value===undefined)return
    <small v-if="['operations','agents','gateway'].includes(x)">{{t('group_'+x)}}</small>
    <button :aria-current="tab===x?'page':undefined" :class="{active:tab===x}" @click="target='';tab=x"><Glyph :name="x"/>{{t(x)}}</button>
   </template></nav>
-  <div class="foot"><Glyph name="gateway"/>IAM · V5.5</div>
+  <div class="foot"><Glyph name="gateway"/>IAM · V5.6</div>
  </aside>
  <div class="work">
   <header><span>{{t('overview')}}　/　<b>{{t(tab)}}</b></span>

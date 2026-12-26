@@ -495,5 +495,14 @@
   "cnBase": "Business API base URL",
   "cnMismatch": "Catalog type does not match the selected permission.",
   "cnApply": "Fill draft and reselect action and mode",
-  "cnSelect": "Choose file"
+  "cnSelect": "Choose file",
+  "cpTitle": "Connector profile",
+  "cpAuth": "Upstream authentication",
+  "cpNew": "No profile",
+  "cpSave": "Save mapping",
+  "cpLoad": "Load mapping",
+  "cpArchive": "Archive",
+  "cpConfirm": "Archiving does not disable the live route. Continue?",
+  "cpHint": "Only endpoint, target, resource and authentication method are saved. Supply secrets at the gateway. Re-enter arguments, action and mode after loading.",
+  "cpError": "Check HTTPS endpoint, identifiers and binding. Refresh before retrying."
 }

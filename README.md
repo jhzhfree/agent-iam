@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V5.6 连接器档案与上游认证](docs/zh-CN/profile.md)
 - [V5.5 业务连接器与权限映射](docs/zh-CN/connectors.md)
 - [V5.4 企业统一资产中心与强制防护核查](docs/zh-CN/assets.md)
 - [V5.3 实例同步看板与故障处置](docs/zh-CN/fleet.md)

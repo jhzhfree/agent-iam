@@ -19,3 +19,12 @@ assert.equal(destination('https://erp.example.org/v1/','/orders'),'https://erp.e
 for(const base of ['http://example.org','https://key@example.org','https://example.org?token=x','https://example.org/../v1'])
  assert.equal(destination(base,'/orders'),'')
 console.log('OpenAPI, MCP, auth, argument and endpoint checks passed')
+for(const [scheme,expected] of [
+ [{type:'apiKey',in:'header',name:'X-API-Key'},'api_key'],
+ [{type:'oauth2',flows:{clientCredentials:{tokenUrl:'https://example.org/token',scopes:{}}}},'oauth2']
+]){
+ const doc={...spec,security:[{key:[]}],components:{securitySchemes:{key:scheme}}}
+ assert.equal(parseCatalog(doc).items[0].auth,expected)
+ doc.security=[{key:['admin']}]
+ assert.equal(parseCatalog(doc).items.length,0)
+}
