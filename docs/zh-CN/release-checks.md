@@ -1,0 +1,8 @@
+# IAM 候选包验证
+
+在一次性检出目录中使用 JDK 21、Maven 3.9、Node 24 和 Python 3.12。先在虚拟环境执行 `python3 -m pip install -r connectors/requirements.txt`。设置 IAM_TEST_JDBC 指向独立的空 PostgreSQL 测试库，VITE_KEYCLOAK_URL 指向该环境的 HTTPS 身份服务源地址。禁止使用生产库。
+
+1. 运行 `bash deploy/build-release.sh`。清理旧测试报告，重新打包。网关数据库、员工、目录和网关访问四组 Java 测试必须存在并通过。连接器覆盖资产、巡检、工作流、目录、群组和定时同步。
+2. 在配套网关 web 目录运行 `npm ci` 和 `npx playwright install chromium`，回到 IAM 执行 `bash deploy/verify-console.sh ../ai-governance-gateway`。可设置 PLAYWRIGHT_CHROMIUM_EXECUTABLE 指向已安装的 Chromium。六组组件测试使用模拟接口，无法验证真实身份域。
+3. 对接 Octop 时，另安装 connectors/requirements-postgres.txt，指定 OCTOP_DIR 和 IAM_TEST_PG_SERVICE。服务必须指向专用空库，测试会创建表并写入样例。进入 connectors 执行 `python3 -m unittest test_workflow_postgres`，跳过不计成功。
+4. 灰度前在目标域用测试账号复核自主执行与代表用户执行、撤销后拒绝、远端重试与批次核对。核实 Keycloak 中实际客户端状态。记录提交号、域、批次、脱敏结果和复核人，禁止记录令牌。
