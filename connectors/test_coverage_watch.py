@@ -30,3 +30,60 @@ class CoverageWatch(unittest.TestCase):
         self.assertEqual(sweep(config)['status'], 'GAPS')
         run.assert_called_once_with(config)
         self.assertEqual(len(request.call_args.args), 4)
+
+
+class ReleaseGate(unittest.TestCase):
+    def setUp(self):
+        from uuid import uuid4
+        self.app, self.agent = str(uuid4()), str(uuid4())
+        self.member = dict(agent_id=self.agent, enabled=True, eligibility='MATCH',
+                           state='CURRENT', linked=False, valid_until=None)
+        self.entry = dict(app=self.app, agent=self.agent, scope='proxy:api:orders',
+                          reference='CHG-1', route_hash='a'*64, execution_mode='autonomous')
+        self.plan = dict(version=1, entries=[self.entry])
+        self.route = dict(agent_id=self.agent, scope=self.entry['scope'], declared=True,
+                          policy_enabled=True, required=True, covered=True, finding='VERIFIED',
+                          fleet='MATCH', expected_mode='autonomous', expected_hash='a'*64)
+        self.live = dict(scope=self.entry['scope'], execution_mode='autonomous',
+                         route_hash='a'*64, issues=[])
+        self.inventory = dict(members=[self.member], routes=[self.route], sync=[])
+        self.report = dict(app=self.app, agent=self.agent, rows=[self.live], unmapped=[])
+
+    def check(self):
+        with patch('coverage_watch.asset_sync.run', return_value=dict(workloads=[self.report])), \
+             patch('coverage_watch.asset_sync.request', return_value=self.inventory):
+            return sweep(dict(iam='https://example.invalid',token_file=__file__), self.plan)
+
+    def test_delegation(self):
+        self.assertEqual(self.check()['status'], 'VERIFIED')
+        self.entry['execution_mode'] = self.live['execution_mode'] = self.route['expected_mode'] = 'on_behalf_of'
+        self.assertIn('USER_NOT_LINKED',str(self.check()['release_blockers']))
+        self.member['linked'] = True
+        self.assertEqual(self.check()['status'], 'VERIFIED')
+
+    def test_identity(self):
+        for changes in [dict(enabled=False), dict(state='DUE'), dict(blocked='proxy:api:orders'),
+                        dict(valid_until='2020-01-01T00:00:00Z'),dict(eligibility='MISMATCH')]:
+            with self.subTest(changes=changes), patch.dict(self.member,changes):
+                self.assertEqual(self.check()['status'],'GAPS')
+        self.inventory['sync'].append(dict(agent_id=self.agent))
+        self.assertIn('REVOCATION_PENDING',str(self.check()))
+
+    def test_independent_inventory(self):
+        from uuid import uuid4
+        with patch.dict(self.entry, execution_mode='on_behalf_of',route_hash='b'*64):
+            result = self.check()
+            self.assertIn('APPROVED_MODE_DRIFT',str(result))
+            self.assertIn('APPROVED_HASH_DRIFT',str(result))
+        self.plan['entries'].append(dict(self.entry, agent=str(uuid4())))
+        self.assertIn('MISSING_WORKLOAD',str(self.check()))
+        self.plan['entries'] = [dict(self.entry,scope='proxy:mcp:orders')]
+        result = self.check()
+        self.assertIn('MISSING_SCOPE',str(result))
+        self.assertIn('OUTSIDE_APPROVAL',str(result))
+
+    def test_invalid_approval(self):
+        for entries in [[], [self.entry]*2, [dict(self.entry,execution_mode='auto')]]:
+            self.plan['entries'] = entries
+            with self.assertRaises(ValueError):
+                self.check()

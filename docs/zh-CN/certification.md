@@ -106,3 +106,11 @@ IAM V27 按同一应用的绑定声明与角色权限上限求交集。停用的
 在 /api/v1/admin/certification/{app}/separation 下，GET 查询规则，POST 提交 first、second、ticket。仅支持精确的 API、MCP、LLM 与 Agent 代理 scope，反向重复配置返回 409。POST /{rule} 的 action 为 REQUEST 时申请解除，返回 request 编号。另一名平台管理员携带该编号提交 APPROVE 才能解除。CANCEL 终止本次申请。申请人自批、过期批准、跨应用及旧编号操作被拒绝。操作写入审计事件。
 
 先执行 IAM V27，统一升级在线授权实例后再配置规则，旧版实例不执行检查。新建规则表默认为空。规则不删除已有绑定，也不直接销毁外部令牌。必须确保业务入口执行 IAM 在线验证。当前只实施应用内的静态权限互斥，不关联跨应用员工、未绑定身份或同一笔业务交易的操作历史。上线前应使用真实委托链及生产规模权限数据验证覆盖与时延。
+
+### 发布前强制核验
+
+执行 python3 connectors/coverage_watch.py inventory.json --required approved.json。approved.json 使用资产登记计划 version 1 格式，包含该环境本次发布完整批准范围，不能只传新增项。每条记录包含 app、agent、scope、execution_mode、route_hash 和 reference。审批文件由独立复核人维护，只读提供给巡检账号。检查器不签发令牌，也不执行资产写入。
+
+新增字段 approval_checked 表示是否启用清单核验，release_blockers 按应用与智能体列出 identity 和 scopes 缺口。即使路由统计 verified 等于 discovered，也必须检查顶层 status 为 VERIFIED 且 approval_checked 为 true。未提供 --required 的定时巡检保持原语义，不能作为发版凭据。
+
+严格模式要求绑定处于 CURRENT、启用且未到期，角色资格为 MATCH 或 UNRESTRICTED，无互斥冲突和待同步撤权。代表用户执行还须关联员工。审批记录引用只校验格式，清单来源和工单真实性由发布管理流程保证。实际调用仍须经 IAM 校验令牌、员工状态、授权和设备等运行条件。
