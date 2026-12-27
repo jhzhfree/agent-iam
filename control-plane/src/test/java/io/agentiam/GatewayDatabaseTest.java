@@ -58,8 +58,7 @@ class GatewayDatabaseTest {
                 java.util.function.Supplier<String> stampNow=()->db.queryForObject(
                     "SELECT stamp FROM certification_queue WHERE app_id=? AND agent_id=?",String.class,app,agent);
                 var cut=new ScopeReview.Request(agent,key,stampNow.get(),"SEC-527");
-                tx.executeWithoutResult(status -> {
-                    status.setRollbackOnly();
+                java.util.function.Supplier<UUID> delegationFixture=()->{
                     var principal=UUID.randomUUID();
                     db.update("INSERT INTO directory_user(id,external_id,user_name,active) VALUES(?,'scope-test','scope-test',true)",principal);
                     for(String route:List.of(key,scope)){
@@ -74,6 +73,43 @@ class GatewayDatabaseTest {
                             VALUES(gen_random_uuid(),?,?,gen_random_uuid(),1,'task','test',now()+interval '1 hour')
                             """,protectionId,principal);
                     }
+                    return principal;
+                };
+                tx.executeWithoutResult(status -> {
+                    status.setRollbackOnly();
+                    var principal=delegationFixture.get();
+                    db.update("UPDATE binding SET owner_id=?,valid_until=now()+interval '10 minutes'",principal);
+                    db.update("INSERT INTO workforce_identity(owner_id,issuer,subject) VALUES(?,'issuer','fixture')",principal);
+                    db.update("UPDATE protection_scope SET valid_until=now()+interval '1 hour'");
+                    UUID pId=db.queryForObject("SELECT id FROM protection_scope WHERE scope=?",UUID.class,key);
+                    var execution=new Execution(api);
+                    execution.delegate(pId,new Execution.Mandate(principal,"short","ticket",60),admin);
+                    assertTrue(db.queryForObject("""
+                        SELECT d.valid_until<=b.valid_until FROM task_delegation d
+                        JOIN protection_scope p ON p.id=d.protection_id JOIN binding b USING(agent_id,app_id)
+                        WHERE d.execution_id='short'
+                        """,Boolean.class));
+                    controller.limit(agent,app,new GatewayAccess.Lease(Instant.now().plusSeconds(90)),admin);
+                    controller.limit(agent,app,new GatewayAccess.Lease(Instant.now().plusSeconds(600)),admin);
+                    assertEquals(3,db.queryForObject("SELECT count(*) FROM task_delegation WHERE valid_until<now()+interval '2 minutes'",Integer.class));
+                    db.update("UPDATE binding SET valid_until=now()-interval '1 second'");
+                    assertThrows(ResponseStatusException.class,()->execution.delegate(pId,new Execution.Mandate(principal,"late","ticket",5),admin));
+                    db.update("""
+                        INSERT INTO enrollment(id,agent_id,app_id,code_hash,binding_epoch,expires_at,status,kc_id)
+                        SELECT gen_random_uuid(),agent_id,app_id,'expired-device',binding_epoch,now(),'ACTIVE','lease-client' FROM binding
+                        """);
+                    var cleaner=new LeaseExpiry(api);
+                    assertTrue(cleaner.next());
+                    assertFalse(cleaner.next());
+                    assertEquals(0,db.queryForObject("SELECT count(*) FROM task_delegation WHERE NOT revoked",Integer.class));
+                    assertEquals(1,db.queryForObject("SELECT count(*) FROM certification_sync WHERE client='lease-client'",Integer.class));
+                    assertEquals("REVOKED",db.queryForObject("SELECT status FROM enrollment WHERE kc_id='lease-client'",String.class));
+                    controller.limit(agent,app,new GatewayAccess.Lease(Instant.now().plusSeconds(300)),admin);
+                    assertEquals(1,db.queryForObject("SELECT count(*) FROM certification_sync",Integer.class));
+                });
+                tx.executeWithoutResult(status -> {
+                    status.setRollbackOnly();
+                    delegationFixture.get();
                     var taskCut=new ScopeReview.Request(agent,key,stampNow.get(),"TEST-527");
                     UUID taskId=(UUID)((Map<?,?>)single.submit(app,taskCut,admin)).get("id");
                     var receipt=(Map<?,?>)single.decide(app,taskId,new ScopeReview.Decision("APPROVE"),scopeReviewer);
@@ -166,7 +202,8 @@ class GatewayDatabaseTest {
                 controller.set(app,scope,new GatewayAccess.Policy(true,false),admin);
                 db.update("UPDATE binding SET valid_until=now()-interval '1 second'");
                 denied.run();
-                controller.limit(agent,app,new GatewayAccess.Lease(Instant.now().plusSeconds(300)),admin);
+                tx.executeWithoutResult(st->controller.limit(agent,app,new GatewayAccess.Lease(Instant.now().plusSeconds(300)),admin));
+                assertEquals(0,db.queryForObject("SELECT count(*) FROM api_key WHERE enabled",Integer.class));
                 denied.run();
                 rotate.run();
                 api.verify(app,secret,request);
@@ -483,6 +520,15 @@ class GatewayDatabaseTest {
                 assertThrows(ResponseStatusException.class,()->sod.change(app,rule,approveRule,peer));
                 sod.change(other,rule,approveRule,peer);
                 assertEquals(pair.first(),api.grant(secondAgent,other,"DPOP").get("scopes"));
+                tx.executeWithoutResult(st->{
+                    st.setRollbackOnly();
+                    db.update("UPDATE binding SET valid_until=now()+interval '3 days' WHERE app_id=? AND agent_id=?",other,agent);
+                    cert.decide(other,new Certification.Batch("RETAIN","LEASE-1",List.of(item.apply(agent))),admin);
+                    assertTrue(db.queryForObject("SELECT due_at=valid_until FROM certification_queue WHERE app_id=? AND agent_id=?",Boolean.class,other,agent));
+                    db.update("UPDATE binding SET valid_until=now()-interval '1 second' WHERE app_id=? AND agent_id=?",other,agent);
+                    assertThrows(ResponseStatusException.class,()->cert.decide(other,
+                        new Certification.Batch("RETAIN","LEASE-2",List.of(item.apply(agent))),admin));
+                });
                 var retain=new Certification.Batch("RETAIN","IAM-9",List.of(item.apply(agent),item.apply(secondAgent)));
                 cert.decide(other,retain,admin);
                 assertThrows(ResponseStatusException.class,()->cert.decide(other,retain,admin));

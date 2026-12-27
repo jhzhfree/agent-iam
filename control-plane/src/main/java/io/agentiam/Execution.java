@@ -69,11 +69,15 @@ public class Execution {
     Object delegate(@PathVariable UUID id,@RequestBody Mandate d,@AuthenticationPrincipal Jwt admin){
         if(d.minutes()<1||d.minutes()>60||d.owner_id()==null)throw Api.bad();
         api.one("SELECT id FROM directory_user WHERE id=? AND active FOR SHARE",d.owner_id());
+        api.one("""
+            SELECT b.agent_id FROM protection_scope p JOIN binding b USING(agent_id,app_id)
+            WHERE p.id=? FOR SHARE OF b
+            """,id);
         var row=api.one("""
             INSERT INTO task_delegation(id,protection_id,owner_id,binding_epoch,assignment_revision,
               group_revision,execution_id,mandate,valid_until,workforce_revision,review_revision)
             SELECT ?,s.id,b.owner_id,b.binding_epoch,b.assignment_revision,g.revision,?,?,
-              least(s.valid_until,e.valid_until,now()+? * interval '1 minute'),e.revision,e.review_revision
+              least(s.valid_until,b.valid_until,e.valid_until,now()+? * interval '1 minute'),e.revision,e.review_revision
             FROM protection_scope s JOIN binding b USING(agent_id,app_id)
             JOIN directory_user u ON u.id=b.owner_id
             JOIN workforce_identity w ON w.owner_id=u.id
@@ -82,6 +86,8 @@ public class Execution {
             WHERE s.id=? AND s.execution_mode='on_behalf_of' AND s.valid_until>now()
               AND (s.workforce_client_id IS NULL OR e.owner_id IS NOT NULL)
               AND u.active AND b.enabled AND b.owner_id=?
+              AND (b.valid_until IS NULL OR b.valid_until>clock_timestamp())
+              AND s.scope=ANY(string_to_array(b.scopes,' '))
             ON CONFLICT DO NOTHING RETURNING id,valid_until
             """,UUID.randomUUID(),reference(d.execution_id()),reference(d.mandate()),d.minutes(),id,d.owner_id());
         api.audit("TASK_REQUESTED",admin.getSubject(),row.get("id")+":"+id+":"+d.owner_id()+":"+d.mandate());

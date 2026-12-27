@@ -49,12 +49,23 @@ public class GatewayAccess {
                  @RequestBody Lease lease, @AuthenticationPrincipal Jwt admin) {
         Instant until=lease.valid_until();
         if(until==null || !until.isAfter(Instant.now())) throw Api.bad();
-        // An expired lease must never resurrect credentials issued in the old epoch.
+        api.one("SELECT agent_id FROM binding WHERE agent_id=? AND app_id=? AND enabled FOR UPDATE",agent,app);
+        var expiry=Timestamp.from(until);
+        boolean expired=Boolean.TRUE.equals(api.db.queryForObject("""
+            SELECT valid_until<=clock_timestamp() FROM binding WHERE agent_id=? AND app_id=?
+            """,Boolean.class,agent,app));
+        if(expired)LeaseExpiry.retire(api,app,agent);
+        // Reject a lease that elapsed between checking the clock and applying the change.
         var row=api.one("""
-            UPDATE binding SET valid_until=?, binding_epoch=CASE WHEN valid_until<=now()
-            THEN ? ELSE binding_epoch END WHERE agent_id=? AND app_id=? AND enabled
+            UPDATE binding SET valid_until=?, binding_epoch=CASE WHEN ? THEN gen_random_uuid() ELSE binding_epoch END
+            WHERE agent_id=? AND app_id=? AND ? > clock_timestamp()
+              AND (? OR valid_until IS NULL OR valid_until>clock_timestamp())
             RETURNING valid_until
-            """,Timestamp.from(until),UUID.randomUUID(),agent,app);
+            """,expiry,expired,agent,app,expiry,expired);
+        api.db.update("""
+            UPDATE task_delegation d SET valid_until=? FROM protection_scope p
+            WHERE d.protection_id=p.id AND p.app_id=? AND p.agent_id=? AND NOT d.revoked AND d.valid_until>?
+            """,expiry,app,agent,expiry);
         api.audit("LEASE_CHANGED",admin.getSubject(),agent+":"+app+":"+until);
         return row;
     }

@@ -163,10 +163,11 @@ public class Certification {
                 if(api.db.update("""
                     INSERT INTO binding_decision(batch,app_id,agent_id,fingerprint,reviewer,ticket,action,due_at)
                     SELECT ?,app_id,agent_id,fingerprint,?,?,?,
-                           CASE WHEN ? THEN NULL ELSE statement_timestamp()+interval '90 days' END
+                           CASE WHEN ? THEN NULL ELSE least(valid_until,statement_timestamp()+interval '90 days') END
                     FROM certification_queue q WHERE app_id=? AND agent_id=? AND enabled AND stamp=?
+                      AND (? OR (valid_until IS NULL OR valid_until>clock_timestamp()))
                       AND (? OR NOT EXISTS (SELECT FROM separation_conflict c WHERE c.app_id=q.app_id AND c.agent_id=q.agent_id))
-                    """,id,admin.getSubject(),batch.ticket(),batch.action(),revoke,app,agent,item.getValue(),revoke)!=1)
+                    """,id,admin.getSubject(),batch.ticket(),batch.action(),revoke,app,agent,item.getValue(),revoke,revoke)!=1)
                     throw new ResponseStatusException(HttpStatus.CONFLICT,"STALE_CERTIFICATION");
                 if(revoke)for(var client:api.disableBinding(agent,app)){
                     disabled.add(api.db.queryForObject("""

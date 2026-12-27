@@ -1,18 +1,25 @@
 <script setup lang="ts">
 import ScopeRemoval from './ScopeRemoval.vue'
 import UsageReview from './UsageReview.vue'
-import {computed,onMounted,ref} from 'vue'
+import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {useI18n} from 'vue-i18n'
 const props=defineProps<{api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
 defineEmits<{inspect:[app:string]}>()
 const {t,locale}=useI18n()
-type Subject={blocked?:string,agent_id:string,agent:string,state:string,enabled:boolean,stamp:string,role_name?:string,role_scopes?:string,eligibility:string,scopes:string,linked:boolean,due_at?:string,reviewer?:string,ticket?:string}
+type Subject={valid_until?:string,blocked?:string,agent_id:string,agent:string,state:string,enabled:boolean,stamp:string,role_name?:string,role_scopes?:string,eligibility:string,scopes:string,linked:boolean,due_at?:string,reviewer?:string,ticket?:string}
 type Route={agent_id?:string,agent?:string,scope:string,target?:string,resource?:string,declared:boolean,required:boolean,policy_enabled:boolean,expected_mode?:string,execution_mode?:string,covered:boolean,finding:string,fleet:string}
 const apps=ref<{id:string,name:string,due:number}[]>([]),app=ref('')
 type SyncJob={id:string,batch:string,agent:string,agent_id:string,ticket:string,attempts:number,next_attempt?:string}
 const report=ref<{sync?:SyncJob[],members:Subject[],routes:Route[],verified:number}>()
 const selected=ref<string[]>([]),ticket=ref(''),query=ref(''),busy=ref(false),error=ref(''),result=ref('')
 const gaps=ref(false),due=ref(false)
+const ending=ref(false),now=ref(Date.now())
+const deadline=(m:Subject)=>m.valid_until?Date.parse(m.valid_until):Infinity
+const expired=(m:Subject)=>deadline(m)<=now.value
+const urgent=(m:Subject)=>m.enabled&&deadline(m)<=now.value+7*86400000
+const nextReview=(m:Subject)=>new Date(Math.min(deadline(m),now.value+90*86400000)).toLocaleDateString(locale.value)
+const clock=window.setInterval(()=>{now.value=Date.now()},30000)
+onUnmounted(()=>clearInterval(clock))
 const needs=(m:Subject)=>!!m.blocked||['NEW','CHANGED','DUE'].includes(m.state)
 const groups=computed(()=>{
  const byAgent=new Map<string,Route[]>()
@@ -27,7 +34,7 @@ const groups=computed(()=>{
   return {key:m.agent_id,name:m.agent,member:m as Subject|undefined,routes}
  })
  for(const [key,routes] of byAgent)rows.push({key,name:routes[0].agent||t('crUnassigned'),member:undefined,routes})
- return rows.filter(row=>(!due.value||(row.member&&needs(row.member)))&&
+ return rows.filter(row=>(!ending.value||(row.member&&urgent(row.member)))&&(!due.value||(row.member&&needs(row.member)))&&
    (!gaps.value||row.routes.some(r=>!r.covered))&&
    [row.name,row.key,row.member?.role_name,row.member?.scopes,...row.routes.flatMap(r=>[r.scope,r.target,r.resource])].join(' ').toLowerCase().includes(query.value.trim().toLowerCase()))
 })
@@ -140,12 +147,13 @@ async function decide(action:string){
   <div class="crbar" @input="selected=[]">
    <input type="search" :placeholder="t('crSearch')" :aria-label="t('crSearch')" v-model="query">
    <label><input type="checkbox" v-model="due">{{t('crDue')}}</label>
-   <label><input type="checkbox" v-model="gaps">{{t('crGaps')}}</label>
+   <label><input type="checkbox" v-model="ending">{{t('leaseSoon')}}</label>
+  <label><input type="checkbox" v-model="gaps">{{t('crGaps')}}</label>
   </div>
   <div class="crbar actions">
    <b>{{t('crPicked')}} {{selected.length}} / 50</b>
    <input v-model.trim="ticket" maxlength="128" :placeholder="t('crTicket')" :aria-label="t('crTicket')">
-   <button :disabled="!ready||conflicts.some(m=>selected.includes(m.agent_id))" @click="decide('RETAIN')">{{t('crKeep')}}</button>
+   <button :disabled="!ready||report.members.some(m=>selected.includes(m.agent_id)&&(m.blocked||expired(m)))" @click="decide('RETAIN')">{{t('crKeep')}}</button>
    <button class="danger" :disabled="!ready" @click="decide('REVOKE')">{{t('crRevoke')}}</button>
   </div>
   <p v-if="!groups.length">{{t('crEmpty')}}</p>
@@ -161,6 +169,11 @@ async function decide(action:string){
     <p class="blocked" v-if="row.member.blocked">{{t('sdBlocked')}} · {{row.member.blocked}}</p>
     <small>{{t('crScopes')}} · {{row.member.scopes}}</small>
     <small v-if="row.member.role_scopes">{{t('crCeiling')}} · {{row.member.role_scopes}}</small>
+    <p class="lease" v-if="row.member.enabled" :class="{warn:urgent(row.member)}">
+     <b>{{t(expired(row.member)?'lpEXPIRED':urgent(row.member)?'lpEXPIRING':row.member.valid_until?'lpACTIVE':'lpUNBOUNDED')}}</b>
+     {{row.member.valid_until?new Date(row.member.valid_until).toLocaleString(locale):''}}
+     · {{expired(row.member)?t('leaseRenew'):t('leaseReview',{date:nextReview(row.member)})}}
+    </p>
     <small v-if="row.member.due_at">{{t('crNext')}} · {{new Date(row.member.due_at).toLocaleDateString(locale)}} · {{row.member.ticket}} · {{row.member.reviewer}}</small>
    </template>
    <div class="route" v-for="route in row.routes" :key="route.scope">
@@ -173,6 +186,7 @@ async function decide(action:string){
 </section>
 </template>
 <style scoped>
+.lease{background:#edf6f6;padding:12px;border-radius:10px}.lease.warn{background:#fff3db;color:#84400a}
 .sod{background:#f2f6ff;border:1px solid #c7d5ed;padding:16px;border-radius:14px;margin:12px 0}
 .sod summary{font-weight:700;cursor:pointer;color:#24466d}
 .pair{border-top:1px solid #c7d5ed;padding-top:12px}

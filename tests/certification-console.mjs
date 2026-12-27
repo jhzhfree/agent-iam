@@ -19,7 +19,7 @@ try{
       import zh from '/src/zh.json'
       import '/src/style.css?import'
       const members=['订单复核助手','财务对账助手'].map((agent,i)=>({agent,agent_id:'agent-0'+i,
-        role_name:'财务审核岗',linked:true,eligibility:'MATCH',enabled:true,stamp:'s'+i,
+        valid_until:i?null:new Date(Date.now()-3600000).toISOString(),role_name:'财务审核岗',linked:true,eligibility:'MATCH',enabled:true,stamp:'s'+i,
         scopes:i?'proxy:mcp:ledger':'proxy:api:orders',state:i?'NEW':'DUE'}))
       const routes=members.map((m,i)=>({agent_id:m.agent_id,scope:m.scopes,resource:i?'ERP':'OMS',
         target:i?'ledger.read':'orders.list',expected_mode:i?'autonomous':'on_behalf_of',
@@ -111,13 +111,23 @@ try{
   const scope=page.locator('#certification')
   const boxes=scope.locator('article input')
   await boxes.first().check()
-  await scope.locator('.crbar label input').nth(1).check()
+  await scope.locator('.crbar label input').nth(2).check()
   assert.equal(await boxes.count(),1)
-  await scope.locator('.crbar label input').nth(1).uncheck()
+  await scope.locator('.crbar label input').nth(2).uncheck()
   assert(!await boxes.first().isChecked())
   await boxes.first().check()
   await boxes.last().check()
   const revoke=scope.locator('.danger')
+  await scope.locator('.actions input').fill('IAM-031')
+  assert(await scope.locator('.actions button').first().isDisabled())
+  await scope.getByLabel('已过期或 7 天内到期',{exact:true}).check()
+  await scope.getByText(/续期后须重新签发凭证/).waitFor()
+  assert.equal(await boxes.count(),1)
+  if(process.env.LEASE_SCREENSHOT)await scope.screenshot({path:process.env.LEASE_SCREENSHOT})
+  await scope.getByLabel('已过期或 7 天内到期',{exact:true}).uncheck()
+  await boxes.first().check()
+  await boxes.last().check()
+  await scope.locator('.actions input').fill('')
   assert(await revoke.isDisabled())
   await scope.locator('.actions input').fill('IAM-031')
   for(const width of [960,390]){
