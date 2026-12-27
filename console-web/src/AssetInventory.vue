@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import ScopeReview from './ScopeReview.vue'
 import WorkflowInventory from './WorkflowInventory.vue'
 import {computed,ref} from 'vue'
 import {useI18n} from 'vue-i18n'
-const props=defineProps<{app:string}>()
+const props=defineProps<{app:string;api:(path:string)=>Promise<any>}>()
 const {t}=useI18n()
 type Row={agent:string;scope:string;sources:string[];issues:string[];execution_mode:string|null;route_hash:string|null;required:boolean;verified:boolean}
+const emptyAgents=ref(0)
 const edges=ref<InstanceType<typeof WorkflowInventory>['$props']['edges']>([])
 const rows=ref<Row[]>([]), selected=ref<Row[]>([])
 const query=ref(''), filter=ref('all'), ticket=ref(''), status=ref(''), filename=ref('')
@@ -30,12 +32,14 @@ async function load(e:Event){
   if(file.size>8388608)throw Error()
   const report=JSON.parse(await file.text())
   if(!Array.isArray(report.workloads))throw Error()
+  let empty=0
   const next:Row[]=[], agents=new Set<string>()
   for(const w of report.workloads){
    if(w.app!==props.app)continue
    if(typeof w.agent!=='string'||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(w.agent)||
       agents.has(w.agent)||!Array.isArray(w.rows)||!strings(w.unmapped))throw Error()
    agents.add(w.agent)
+   if(!w.rows.length)empty++
    const seen=new Set<string>()
    for(const r of w.rows){
     if(typeof r.scope!=='string'||!/^proxy:(api|llm|agent|mcp):[a-z][a-z0-9_-]{0,62}$/.test(r.scope)||
@@ -61,6 +65,7 @@ async function load(e:Event){
   }
   edges.value=local.map(({instance,user,enabled,issues,id,octop,agent,scope,cron,server})=>
    ({instance,user,enabled,issues,id,octop,agent,scope,cron,server}))
+  emptyAgents.value=empty
   filename.value=file.name;rows.value=next;status.value=next.length?'':'noAssets'
  }catch{status.value='invalidAssets'}
 }
@@ -83,6 +88,7 @@ const valid=computed(()=>/^[a-zA-Z0-9_.:-]{1,128}$/.test(ticket.value))
   <WorkflowInventory v-if="edges.length" :app="app" :edges="edges" />
   <template v-if="rows.length">
    <p>{{filename}} · {{app}}</p>
+   <ScopeReview :app="app" :api="api" :rows="rows" :empty="emptyAgents" :workflow-gaps="edges.filter(e=>e.issues.length).length" :ticket="ticket" />
    <div class="metrics"><div v-for="(label,i) in ['assetTotal','assetIssues','assetRate','assetPicked']" :key="label">
     {{t(label)}}<strong>{{counts[i]}}</strong></div></div>
    <div class="fields">

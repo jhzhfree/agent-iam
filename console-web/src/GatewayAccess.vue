@@ -92,7 +92,7 @@ function edit(row: Policy) {
   </section>
   <ApplicationGroups v-if="app" :key="app" :app="app" :api="api" />
   <DirectoryLinks v-if="app" :key="'directory-'+app" :app="app" :api="api" />
-  <AssetInventory v-if="app" :key="'inventory-'+app" :app="app" />
+  <AssetInventory :api="api" v-if="app" :key="'inventory-'+app" :app="app" />
   <Coverage v-if="app" :key="'coverage-'+app" :app="app" :api="api" />
   <Protection v-if="app" :key="'protection-'+app" :app="app" :api="api" />
   <Organization :api="api" />
