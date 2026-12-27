@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ScopeRemoval from './ScopeRemoval.vue'
 import UsageReview from './UsageReview.vue'
 import {computed,onMounted,ref} from 'vue'
 import {useI18n} from 'vue-i18n'
@@ -105,6 +106,7 @@ async function decide(action:string){
    <div><b>{{report.routes.length-report.verified}}</b>{{t('crGaps')}}</div>
   </div>
   <UsageReview :key="app" :app="app" :api="api" :members="report.members"/>
+  <ScopeRemoval :key="'cut-'+app" :app="app" :api="api" :members="report.members" :rules="rules" @refresh="load"/>
   <details class="sod" :open="conflicts.length>0">
    <summary>{{t('sdTitle')}} · {{rules.length}}　{{t('sdConflict')}} · {{conflicts.length}}</summary>
    <p>{{t('sdHint')}}</p>

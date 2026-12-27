@@ -26,7 +26,20 @@ try{
         declared:true,policy_enabled:true,covered:!i,finding:i?'UNLISTED':'VERIFIED',fleet:i?'NOT_CHECKED':'MATCH'}))
       const sync=[{id:'job1',batch:'B-14',agent_id:'agent-02',agent:'历史报表助手',ticket:'IAM-018',attempts:5}]
       const rules=[]
+      members[0].scopes+=' proxy:mcp:inventory'
+      const reviews=[]
       const api=async(path,method,data)=>{
+        if(path.endsWith('/scope-reviews')){
+          if(method==='POST')reviews.push({...data,agent_id:data.agent,id:'req1',requester:'alice',state:'PENDING',mine:true,unchanged:true,declared:true,expires_at:'2027-01-01T00:00:00Z'})
+          return reviews.map(r=>({...r,mine:!window.independent}))
+        }
+        if(path.endsWith('/scope-reviews/req1')){
+          window.decision=data.action
+          reviews[0].state='REMOVED'
+          reviews[0].declared=false
+          members[0].scopes='proxy:mcp:inventory'
+          return {state:'REMOVED'}
+        }
         if(path==='certification/erp/usage')return routes.map((r,i)=>({
           ...r,activity:i?'NO_RECORD':'OBSERVED',decisions:i?0:18,last_seen:i?null:'2026-12-26T10:00:00Z',
           lease:i?'UNBOUNDED':'EXPIRING',valid_until:i?null:'2026-12-30T00:00:00Z',sampled_at:'2026-12-27T00:00:00Z'
@@ -78,6 +91,23 @@ try{
   await review.getByText(/REQ-526/).waitFor()
   assert.equal(await page.evaluate(()=>window.requested),'agents/agent-00/revoke-credentials')
   await review.getByText('最小权限复核').click()
+  const removal=page.locator('.removal')
+  await removal.locator('summary').click()
+  await removal.locator('select').selectOption('agent-00 proxy:api:orders')
+  await removal.getByText(/保留的绑定权限.*inventory/).waitFor()
+  await removal.locator('input').fill('SEC-527')
+  await removal.getByText('提交撤权申请').click()
+  await removal.getByText('撤回申请').waitFor()
+  assert.equal(await removal.getByText('批准并移除').count(),0)
+  await page.evaluate(()=>{window.independent=true})
+  await removal.getByText('刷新工单').click()
+  await removal.getByText('批准并移除').waitFor()
+  if(process.env.REMOVAL_SCREENSHOT)await removal.screenshot({path:process.env.REMOVAL_SCREENSHOT})
+  await removal.getByText('批准并移除').click()
+  await page.waitForFunction(()=>window.decision==='APPROVE')
+  await removal.locator('summary').click()
+  await removal.getByText('当前绑定已无此权限').waitFor()
+  await removal.locator('summary').click()
   const scope=page.locator('#certification')
   const boxes=scope.locator('article input')
   await boxes.first().check()

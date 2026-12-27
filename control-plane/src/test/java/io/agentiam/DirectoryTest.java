@@ -33,6 +33,7 @@ class DirectoryTest {
                     migrations.addScript(new ClassPathResource("db/migration/"+name+".sql"));
                 migrations.addScript(new ClassPathResource("db/migration/V21__role_conditions.sql"));
                 migrations.addScript(new ClassPathResource("db/migration/V27__separation.sql"));
+                migrations.addScript(new ClassPathResource("db/migration/V28__scope_review.sql"));
                 migrations.execute(source);
                 var settings=new Settings();
                 settings.internal="https://issuer.invalid";

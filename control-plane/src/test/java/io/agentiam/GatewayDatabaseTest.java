@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql"),new ClassPathResource("db/migration/V24__role_history.sql"),new ClassPathResource("db/migration/V25__access_certification.sql"),new ClassPathResource("db/migration/V26__certification_sync.sql"),new ClassPathResource("db/migration/V27__separation.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql"),new ClassPathResource("db/migration/V24__role_history.sql"),new ClassPathResource("db/migration/V25__access_certification.sql"),new ClassPathResource("db/migration/V26__certification_sync.sql"),new ClassPathResource("db/migration/V27__separation.sql"),new ClassPathResource("db/migration/V28__scope_review.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -52,6 +52,61 @@ class GatewayDatabaseTest {
                 var key="proxy:api:orders";
                 var profile=new Connectors.Profile("https://erp.example/orders","list","orders","oauth2",0);
                 assertThrows(ResponseStatusException.class,()->connectors.save(app,agent,key,profile,admin));
+                db.update("UPDATE binding SET scopes=?",scope+" "+key);
+                var single=new ScopeReview(api);
+                var scopeReviewer=Jwt.withTokenValue("test").header("alg","RS256").subject("independent").build();
+                java.util.function.Supplier<String> stampNow=()->db.queryForObject(
+                    "SELECT stamp FROM certification_queue WHERE app_id=? AND agent_id=?",String.class,app,agent);
+                var cut=new ScopeReview.Request(agent,key,stampNow.get(),"SEC-527");
+                tx.executeWithoutResult(status -> {
+                    status.setRollbackOnly();
+                    var principal=UUID.randomUUID();
+                    db.update("INSERT INTO directory_user(id,external_id,user_name,active) VALUES(?,'scope-test','scope-test',true)",principal);
+                    for(String route:List.of(key,scope)){
+                        db.update("INSERT INTO gateway_access(app_id,scope) VALUES(?,?)",app,route);
+                        var protectionId=UUID.randomUUID();
+                        db.update("""
+                            INSERT INTO protection_scope(id,agent_id,app_id,scope,execution_mode,route_hash,registered_by)
+                            VALUES(?,?,?,?,'on_behalf_of',?,'fixture')
+                            """,protectionId,agent,app,route,"a".repeat(64));
+                        db.update("""
+                            INSERT INTO task_delegation(id,protection_id,owner_id,binding_epoch,assignment_revision,execution_id,mandate,valid_until)
+                            VALUES(gen_random_uuid(),?,?,gen_random_uuid(),1,'task','test',now()+interval '1 hour')
+                            """,protectionId,principal);
+                    }
+                    var taskCut=new ScopeReview.Request(agent,key,stampNow.get(),"TEST-527");
+                    UUID taskId=(UUID)((Map<?,?>)single.submit(app,taskCut,admin)).get("id");
+                    var receipt=(Map<?,?>)single.decide(app,taskId,new ScopeReview.Decision("APPROVE"),scopeReviewer);
+                    assertEquals(1,receipt.get("delegations_revoked"));
+                    assertEquals(scope,db.queryForObject("""
+                        SELECT p.scope FROM task_delegation d JOIN protection_scope p ON p.id=d.protection_id
+                        WHERE NOT d.revoked
+                        """,String.class));
+                });
+                UUID cutId=(UUID)((Map<?,?>)tx.execute(st->single.submit(app,cut,admin))).get("id");
+                assertThrows(ResponseStatusException.class,()->tx.execute(st->single.submit(app,cut,admin)));
+                var approveCut=new ScopeReview.Decision("APPROVE");
+                assertThrows(ResponseStatusException.class,()->tx.execute(st->single.decide(app,cutId,approveCut,admin)));
+                db.update("UPDATE binding SET scopes=?",scope+" "+key+" proxy:mcp:test");
+                assertThrows(ResponseStatusException.class,()->tx.execute(st->single.decide(app,cutId,approveCut,scopeReviewer)));
+                assertEquals("PENDING",single.list(app,admin).getFirst().get("state"));
+                tx.execute(st->single.decide(app,cutId,new ScopeReview.Decision("CANCEL"),admin));
+                var fresh=new ScopeReview.Request(agent,key,stampNow.get(),"SEC-528");
+                UUID freshId=(UUID)((Map<?,?>)tx.execute(st->single.submit(app,fresh,admin))).get("id");
+                db.update("INSERT INTO separation_rule(app_id,first_scope,second_scope,ticket,created_by) VALUES(?,?,?,'TEST','fixture')",app,key,scope);
+                assertThrows(ResponseStatusException.class,()->tx.execute(st->single.decide(app,freshId,approveCut,scopeReviewer)));
+                db.update("DELETE FROM separation_rule WHERE ticket='TEST'");
+                tx.execute(st->single.decide(app,freshId,approveCut,scopeReviewer));
+                assertThrows(ResponseStatusException.class,()->tx.execute(st->single.decide(app,freshId,approveCut,scopeReviewer)));
+                assertEquals(false,single.list(app,admin).getFirst().get("declared"));
+                assertEquals(Set.of(scope,"proxy:mcp:test"),Api.scopeSet((String)api.grant(agent,app,"DPOP").get("scopes")));
+                var lastScope=new ScopeReview.Request(agent,"proxy:mcp:test",stampNow.get(),"SEC-529");
+                UUID expiringCut=(UUID)((Map<?,?>)tx.execute(st->single.submit(app,lastScope,admin))).get("id");
+                db.update("UPDATE scope_review SET expires_at=now()-interval '1 minute' WHERE id=?",expiringCut);
+                assertThrows(ResponseStatusException.class,()->tx.execute(st->single.decide(app,expiringCut,approveCut,scopeReviewer)));
+                db.update("UPDATE binding SET scopes=?",key);
+                var finalScope=new ScopeReview.Request(agent,key,stampNow.get(),"SEC-530");
+                assertThrows(ResponseStatusException.class,()->tx.execute(st->single.submit(app,finalScope,admin)));
                 db.update("UPDATE binding SET scopes=?",scope+" "+key);
                 assertThrows(ResponseStatusException.class,()->connectors.save(app,agent,key,new Connectors.Profile(
                     "https://erp.example/orders?token=bad","list","orders","api_key",0),admin));
