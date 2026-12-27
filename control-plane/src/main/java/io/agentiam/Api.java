@@ -70,7 +70,7 @@ import java.util.*;
  }
  List<Map<String,Object>> disableBinding(UUID agent,UUID app){
   if(db.update("UPDATE binding SET enabled=false,assignment_revision=assignment_revision+1 WHERE agent_id=? AND app_id=?",agent,app)!=1)throw bad();
-  var rows=db.queryForList("SELECT kc_id FROM enrollment WHERE agent_id=? AND app_id=? AND kc_id IS NOT NULL",agent,app);
+  var rows=db.queryForList("SELECT id,kc_id FROM enrollment WHERE agent_id=? AND app_id=? AND kc_id IS NOT NULL",agent,app);
   db.update("UPDATE enrollment SET status='REVOKED' WHERE agent_id=? AND app_id=?",agent,app);
   db.update("UPDATE api_key SET enabled=false WHERE agent_id=? AND app_id=?",agent,app);
   return rows;

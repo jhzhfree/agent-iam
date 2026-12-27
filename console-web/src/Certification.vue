@@ -7,7 +7,8 @@ const {t,locale}=useI18n()
 type Subject={agent_id:string,agent:string,state:string,enabled:boolean,stamp:string,role_name?:string,role_scopes?:string,eligibility:string,scopes:string,linked:boolean,due_at?:string,reviewer?:string,ticket?:string}
 type Route={agent_id?:string,agent?:string,scope:string,target?:string,resource?:string,declared:boolean,required:boolean,policy_enabled:boolean,expected_mode?:string,execution_mode?:string,covered:boolean,finding:string,fleet:string}
 const apps=ref<{id:string,name:string,due:number}[]>([]),app=ref('')
-const report=ref<{members:Subject[],routes:Route[],verified:number}>()
+type SyncJob={id:string,batch:string,agent:string,agent_id:string,ticket:string,attempts:number,next_attempt?:string}
+const report=ref<{sync?:SyncJob[],members:Subject[],routes:Route[],verified:number}>()
 const selected=ref<string[]>([]),ticket=ref(''),query=ref(''),busy=ref(false),error=ref(''),result=ref('')
 const gaps=ref(false),due=ref(false)
 const needs=(m:Subject)=>['NEW','CHANGED','DUE'].includes(m.state)
@@ -40,6 +41,16 @@ async function load(){
 }
 onMounted(load)
 defineExpose({load})
+async function retry(job:SyncJob){
+ if(busy.value||job.next_attempt||!confirm(t('crRetry')+' · '+job.agent+' · '+job.ticket+'?'))return
+ busy.value=true;error.value='';result.value=''
+ try{
+  await props.api('certification/'+app.value+'/sync/'+job.id+'/retry','POST')
+  result.value=t('crQueued')+' · '+job.ticket
+  await load()
+ }catch{error.value=t('crError')}
+ finally{busy.value=false}
+}
 async function decide(action:string){
  if(!ready.value||!report.value)return
  const items=report.value.members.filter(m=>selected.value.includes(m.agent_id)).map(m=>({agent:m.agent_id,stamp:m.stamp}))
@@ -70,6 +81,17 @@ async function decide(action:string){
    <div><b>{{report.verified}} / {{report.routes.length}}</b>{{t('crCoverage')}}</div>
    <div><b>{{report.routes.length-report.verified}}</b>{{t('crGaps')}}</div>
   </div>
+  <section v-if="report.sync?.length" class="sync">
+   <b>{{t('crPending')}} · {{report.sync.length}}</b>
+   <p>{{t('crLocal')}}</p>
+   <div class="crbar" v-for="job in report.sync" :key="job.id">
+    <div><b>{{job.agent}} · {{job.ticket}}</b>
+     <small>{{job.agent_id}} · {{job.batch}}</small>
+     <small>{{t('crAttempts')}} {{job.attempts}} · {{job.next_attempt?t('crSchedule')+' '+new Date(job.next_attempt).toLocaleString(locale):t('crManual')}}</small>
+    </div>
+    <button v-if="!job.next_attempt" :disabled="busy" @click="retry(job)">{{t('crRetry')}}</button>
+   </div>
+  </section>
   <p>{{t('crHint')}}</p>
   <div class="crbar" @input="selected=[]">
    <input type="search" :placeholder="t('crSearch')" :aria-label="t('crSearch')" v-model="query">
@@ -106,6 +128,10 @@ async function decide(action:string){
 </section>
 </template>
 <style scoped>
+.sync{background:#fff8ee;border:1px solid #edc997;border-radius:14px;padding:16px;color:#844412}
+.sync .crbar{border-top:1px solid #eddbbc;padding-top:12px;justify-content:space-between;margin-bottom:0}
+.sync .crbar div{min-width:0}
+.sync button{background:#884511;color:white}
 #certification{color:#18374a;overflow-wrap:anywhere}
 .crbar,.crmetrics{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0}
 .crmetrics{background:linear-gradient(115deg,#10354b,#10675e);color:white;border-radius:16px;padding:22px}

@@ -24,9 +24,11 @@ try{
       const routes=members.map((m,i)=>({agent_id:m.agent_id,scope:m.scopes,resource:i?'ERP':'OMS',
         target:i?'ledger.read':'orders.list',expected_mode:i?'autonomous':'on_behalf_of',
         declared:true,policy_enabled:true,covered:!i,finding:i?'UNLISTED':'VERIFIED',fleet:i?'NOT_CHECKED':'MATCH'}))
+      const sync=[{id:'job1',batch:'B-14',agent_id:'agent-02',agent:'历史报表助手',ticket:'IAM-018',attempts:5}]
       const api=async(path,method,data)=>{
+        if(path.endsWith('/retry')&&method==='POST'){window.retried=path;sync[0].next_attempt='2026-05-20T14:00:00Z';return {queued:true}}
         if(method==='POST'){window.sent={path,data};return {batch:'B-7',count:2,sync_failed:0}}
-        return path==='certification'?[{id:'erp',name:'企业财务系统',due:2}]:{members,routes,verified:1}
+        return path==='certification'?[{id:'erp',name:'企业财务系统',due:2}]:{members,routes,verified:1,sync}
       }
       createApp(Certification,{api}).use(createI18n({legacy:false,locale:'zh',messages:{zh}})).mount('#app')
     </script>`
@@ -49,11 +51,15 @@ try{
   for(const width of [960,390]){
     await page.setViewportSize({width,height:980})
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
-    if(process.env.SHOTS)await scope.screenshot({path:process.env.SHOTS+'/cert'+width+'.png'})
+    if(process.env.SHOTS)await scope.screenshot({path:process.env.SHOTS+'/sync'+width+'.png'})
   }
   await revoke.click()
   await page.getByRole('status').waitFor()
   assert.deepEqual(await page.evaluate(()=>window.sent),{path:'certification/erp',data:{ticket:'IAM-031',action:'REVOKE',items:[{agent:'agent-00',stamp:'s0'},{agent:'agent-01',stamp:'s1'}]}})
+  await page.getByRole('button',{name:'重新排队'}).click()
+  await page.getByText(/下次尝试/).waitFor()
+  assert.equal(await page.evaluate(()=>window.retried),'certification/erp/sync/job1/retry')
+  assert.equal(await page.getByRole('button',{name:'重新排队'}).count(),0)
   console.log('Certification filters, responsive view and explicit batch selection passed')
 }finally{
   await browser.close()

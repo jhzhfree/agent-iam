@@ -53,7 +53,60 @@ public class Certification {
             row.put("covered",covered);
             if(covered)verified++;
         }
-        return Map.of("members",members,"routes",routes,"verified",verified);
+        return Map.of("members",members,"routes",routes,"verified",verified,"sync",outstanding(app));
+    }
+
+    List<Map<String,Object>> outstanding(UUID app){
+        return api.db.queryForList("""
+            SELECT j.id,j.batch,j.agent_id,a.name AS agent,d.ticket,j.attempts,j.next_attempt,j.last_attempt
+            FROM certification_sync j JOIN agent a ON a.id=j.agent_id
+            JOIN binding_decision d ON d.batch=j.batch AND d.agent_id=j.agent_id
+            WHERE j.app_id=? AND j.completed_at IS NULL
+            ORDER BY j.next_attempt NULLS FIRST,j.id
+            """,app);
+    }
+
+    @PostMapping("/{app}/sync/{job}/retry")
+    @Transactional
+    Object retry(@PathVariable UUID app,@PathVariable UUID job,@AuthenticationPrincipal Jwt admin){
+        if(api.db.update("""
+            UPDATE certification_sync SET next_attempt=clock_timestamp()
+            WHERE id=? AND app_id=? AND completed_at IS NULL AND next_attempt IS NULL
+            """,job,app)!=1)throw new ResponseStatusException(HttpStatus.CONFLICT);
+        api.audit("CERTIFICATION_REQUEUED",admin.getSubject(),app+":"+job);
+        return Map.of("queued",true);
+    }
+
+    // A crash after Keycloak accepts the idempotent disable leaves the job eligible for replay.
+    boolean attempt(UUID specific){
+        return Boolean.TRUE.equals(api.tx.execute(tx->{
+            var rows=api.db.queryForList("""
+                SELECT * FROM certification_sync WHERE next_attempt<=clock_timestamp()
+                AND (?::uuid IS NULL OR id=?) ORDER BY next_attempt,id LIMIT 1 FOR UPDATE SKIP LOCKED
+                """,specific,specific);
+            if(rows.isEmpty())return false;
+            var job=rows.getFirst();
+            String client=(String)job.get("client");
+            boolean valid=!api.db.queryForList("""
+                SELECT id FROM enrollment WHERE id=? AND agent_id=? AND app_id=?
+                  AND kc_id=? AND status='REVOKED' FOR SHARE
+                """,job.get("enrollment_id"),job.get("agent_id"),job.get("app_id"),client).isEmpty();
+            boolean done=false;
+            if(valid){
+                try{api.kc.disable(client);done=true;}
+                catch(RuntimeException ignored){ /* never log provider response bodies */ }
+            }
+            int count=(int)job.get("attempts")+1;
+            boolean retry=valid&&!done&&count<5;
+            api.db.update("""
+                UPDATE certification_sync SET attempts=?,last_attempt=clock_timestamp(),
+                completed_at=CASE WHEN ? THEN clock_timestamp() END,
+                next_attempt=CASE WHEN ? THEN clock_timestamp()+? * interval '1 minute' END WHERE id=?
+                """,count,done,retry,1<<Math.min(4,count-1),job.get("id"));
+            api.audit(done?"CERTIFICATION_SYNCED":retry?"CERTIFICATION_RETRY":"CERTIFICATION_ALERT",
+                "system",job.get("app_id")+":"+job.get("batch")+":"+job.get("id")+":"+count);
+            return true;
+        }));
     }
 
     record Item(UUID agent,String stamp){}
@@ -71,7 +124,7 @@ public class Certification {
         }
         UUID id=UUID.randomUUID();
         var clients=api.tx.execute(tx->{
-            var disabled=new ArrayList<String>();
+            var disabled=new ArrayList<UUID>();
             for(var item:selection.entrySet()){
                 UUID agent=item.getKey();
                 api.db.queryForList("SELECT agent_id FROM binding WHERE app_id=? AND agent_id=? FOR UPDATE",app,agent);
@@ -82,14 +135,20 @@ public class Certification {
                     FROM certification_queue WHERE app_id=? AND agent_id=? AND enabled AND stamp=?
                     """,id,admin.getSubject(),batch.ticket(),batch.action(),revoke,app,agent,item.getValue())!=1)
                     throw new ResponseStatusException(HttpStatus.CONFLICT,"STALE_CERTIFICATION");
-                if(revoke)for(var client:api.disableBinding(agent,app))disabled.add((String)client.get("kc_id"));
+                if(revoke)for(var client:api.disableBinding(agent,app)){
+                    disabled.add(api.db.queryForObject("""
+                        INSERT INTO certification_sync(batch,agent_id,app_id,enrollment_id,client)
+                        VALUES(?,?,?,?,?) RETURNING id
+                        """,UUID.class,id,agent,app,client.get("id"),client.get("kc_id")));
+                }
                 api.audit("CERTIFICATION_"+batch.action(),admin.getSubject(),app+":"+agent+":"+id+":"+batch.ticket());
             }
             return disabled;
         });
-        int failed=0;
-        for(String client:clients)try{api.kc.disable(client);}catch(Exception ex){failed++;}
-        if(failed>0)api.audit("CERTIFICATION_SYNC_FAILED",admin.getSubject(),app+":"+id+":"+failed);
+        for(UUID job:clients)attempt(job);
+        int failed=api.db.queryForObject("""
+            SELECT count(*) FROM certification_sync WHERE batch=? AND completed_at IS NULL
+            """,Integer.class,id);
         return Map.of("batch",id,"count",selection.size(),"sync_failed",failed);
     }
 }

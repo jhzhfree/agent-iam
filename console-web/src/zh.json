@@ -1,4 +1,11 @@
 {
+  "crPending": "待同步的 Keycloak 停用任务",
+  "crLocal": "IAM 本地撤权已生效。请排查外部连接和客户端状态后再重新排队。",
+  "crAttempts": "已尝试",
+  "crSchedule": "下次尝试",
+  "crManual": "需要人工处理",
+  "crRetry": "重新排队",
+  "crQueued": "已加入停用队列",
   "crOpen": "权限复核与覆盖检查",
   "crBack": "返回资产清单",
   "crApp": "业务应用",

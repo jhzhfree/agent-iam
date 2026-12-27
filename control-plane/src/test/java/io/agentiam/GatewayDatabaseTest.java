@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql"),new ClassPathResource("db/migration/V24__role_history.sql"),new ClassPathResource("db/migration/V25__access_certification.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql"),new ClassPathResource("db/migration/V24__role_history.sql"),new ClassPathResource("db/migration/V25__access_certification.sql"),new ClassPathResource("db/migration/V26__certification_sync.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -400,7 +400,33 @@ class GatewayDatabaseTest {
                 assertThrows(ResponseStatusException.class,()->cert.decide(other,batch,admin));
                 assertEquals(2,db.queryForObject("SELECT count(*) FROM binding WHERE app_id=? AND enabled",Integer.class,other));
                 assertEquals("CHANGED",db.queryForObject("SELECT state FROM certification_queue WHERE app_id=? AND agent_id=?",String.class,other,last));
-                cert.decide(other,new Certification.Batch("REVOKE","IAM-11",List.of(item.apply(agent),item.apply(secondAgent))),admin);
+                db.update("INSERT INTO enrollment(id,agent_id,app_id,code_hash,binding_epoch,expires_at,status,kc_id) VALUES(?,?,?,'batch',?,now(),'ACTIVE','batch-client')",UUID.randomUUID(),secondAgent,other,UUID.randomUUID());
+                doThrow(new IllegalStateException()).when(kc).disable("batch-client");
+                var batchResult=(Map<?,?>)cert.decide(other,new Certification.Batch("REVOKE","IAM-11",List.of(item.apply(agent),item.apply(secondAgent))),admin);
+                assertEquals(1,batchResult.get("sync_failed"));
+                var job=(UUID)cert.outstanding(other).getFirst().get("id");
+                assertFalse(cert.outstanding(other).toString().contains("batch-client"));
+                assertFalse(cert.attempt(job));
+                for(int i=0;i<4;i++){
+                    db.update("UPDATE certification_sync SET next_attempt=now() WHERE id=?",job);
+                    assertTrue(cert.attempt(null));
+                }
+                assertNull(cert.outstanding(other).getFirst().get("next_attempt"));
+                assertFalse(cert.attempt(null));
+                assertThrows(ResponseStatusException.class,()->cert.retry(app,job,admin));
+                cert.retry(other,job,admin);
+                assertThrows(ResponseStatusException.class,()->cert.retry(other,job,admin));
+                doNothing().when(kc).disable("batch-client");
+                assertTrue(cert.attempt(null));
+                assertFalse(cert.attempt(job));
+                assertTrue(cert.outstanding(other).isEmpty());
+                // Reproduce a queued job whose enrollment no longer maps to the original client.
+                db.update("UPDATE certification_sync SET completed_at=NULL,next_attempt=now() WHERE id=?",job);
+                db.update("UPDATE enrollment SET kc_id='replacement' WHERE kc_id='batch-client'");
+                new CertificationSync(cert).poll();
+                assertNull(cert.outstanding(other).getFirst().get("next_attempt"));
+                verify(kc,never()).disable("replacement");
+                verify(kc,times(6)).disable("batch-client");
                 assertEquals(0,db.queryForObject("SELECT count(*) FROM binding WHERE app_id=? AND enabled",Integer.class,other));
                 assertThrows(ResponseStatusException.class,()->api.grant(secondAgent,other,"DPOP"));
                 assertTrue(db.queryForObject("SELECT enabled FROM binding WHERE app_id=? AND agent_id=?",Boolean.class,app,agent));
