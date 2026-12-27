@@ -21,19 +21,22 @@ try{
        .use(createI18n({legacy:false,locale:'zh',messages:{zh}})).mount('#app')
     </script>`
   const apps=['采购中心','合同审批','知识服务','费用报销'].map((name,i)=>({name,id:'app'+i}))
-  let partial=true
+  let partial=true,risks=false
   await page.route('**/fixture/**',route=>{
     const path=new URL(route.request().url()).pathname
     if(path.includes('/assets'))return route.fulfill({json:{items:[],total:0}})
     if(path.endsWith('/certification'))return route.fulfill({json:apps})
     const i=Number(path.slice(-1))
     if(i===3&&partial)return route.fulfill({json:{error:true}})
-    const agent=['采购助手','法务助理','知识检索','财务助手'][i]
-    const member={agent_id:'agent'+i,agent,state:'CURRENT',linked:i!==1,role_name:['采购员','审核员','员工','会计'][i],enabled:true,eligibility:'MATCH'}
+    const agent=['采购助手','业务审批助手','知识检索','业务审批助手'][i]
+    const member={agent_id:'agent'+(i===3?1:i),agent,state:'CURRENT',linked:i!==1,role_name:['采购员','审核员','员工','会计'][i],enabled:true,eligibility:'MATCH'}
     const mode=i%2?'on_behalf_of':'autonomous'
     const r={agent_id:member.agent_id,agent,scope:['proxy:api:orders','proxy:mcp:contracts','proxy:llm:search','proxy:agent:claims'][i],
       expected_mode:mode,execution_mode:mode,expected_hash:'a'.repeat(64),required:true,declared:true,policy_enabled:true,
       finding:'VERIFIED',covered:i!==2,fleet:i===2?'DRIFT':'MATCH',target:['orders.list','contract.check','rag','claims'][i],resource:'internal'}
+    member.scopes=r.scope
+    member.role_scopes=risks&&i===1?r.scope+'_archive':r.scope
+    if(risks&&i===3)member.blocked=r.scope
     return route.fulfill({json:{members:[member],routes:[r],sync:[]}})
   })
   await page.goto('http://127.0.0.1:5241/src/zh.json')
@@ -46,9 +49,18 @@ try{
   await page.getByText('重新核对').click()
   await page.getByText('2 / 4',{exact:true}).waitFor()
   assert.equal(await page.getByRole('alert').count(),0)
+  risks=true
+  await page.getByText('重新核对').click()
+  await page.getByText('1 / 4',{exact:true}).waitFor()
+  await page.locator('article').filter({hasText:'合同审批'}).getByText('授权路径').click()
+  await page.locator('.trace').getByText(/超出角色权限上限/).waitFor()
   if(process.env.SCOPE_SCREENSHOT)await page.screenshot({path:process.env.SCOPE_SCREENSHOT,fullPage:true})
+  await page.locator('.trace').getByText(/费用报销/).click()
+  await page.locator('.trace').getByText(/该权限触发职责分离限制/).waitFor()
+  await page.setViewportSize({width:390,height:844})
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=390))
   await page.getByLabel('仅看待处理项').check()
-  assert.equal(await page.locator('article').count(),2)
+  assert.equal(await page.locator('article').count(),3)
   await page.locator('select').selectOption('on_behalf_of')
   await page.locator('input[type=search]').fill('contract.check')
   assert.equal(await page.locator('article').count(),1)

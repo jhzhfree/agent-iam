@@ -36,7 +36,7 @@ class ReleaseGate(unittest.TestCase):
     def setUp(self):
         from uuid import uuid4
         self.app, self.agent = str(uuid4()), str(uuid4())
-        self.member = dict(agent_id=self.agent, enabled=True, eligibility='MATCH',
+        self.member = dict(agent_id=self.agent, scopes='proxy:api:orders', enabled=True, eligibility='MATCH',
                            state='CURRENT', linked=False, valid_until=None)
         self.entry = dict(app=self.app, agent=self.agent, scope='proxy:api:orders',
                           reference='CHG-1', route_hash='a'*64, execution_mode='autonomous')
@@ -60,6 +60,14 @@ class ReleaseGate(unittest.TestCase):
         self.assertIn('USER_NOT_LINKED',str(self.check()['release_blockers']))
         self.member['linked'] = True
         self.assertEqual(self.check()['status'], 'VERIFIED')
+
+    def test_scope_ceiling(self):
+        self.member.update(role_name='buyer',role_scopes='proxy:api:orders_archive')
+        self.assertIn('OUTSIDE_ROLE',str(self.check()))
+        self.member['role_scopes']='proxy:mcp:lookup proxy:api:orders'
+        self.assertEqual(self.check()['status'],'VERIFIED')
+        self.member['scopes']='proxy:api:orders_archive'
+        self.assertIn('OUTSIDE_BINDING',str(self.check()))
 
     def test_identity(self):
         for changes in [dict(enabled=False), dict(state='DUE'), dict(blocked='proxy:api:orders'),

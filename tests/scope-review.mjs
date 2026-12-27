@@ -25,7 +25,7 @@ try{
     scope,execution_mode:i?'autonomous':'on_behalf_of',sources:[i?'mcp:inventory':'api:orders'],
     route_hash:(i?'b':'a').repeat(64),required:true,verified:true,issues:[]
   }))
-  const member={agent_id:agent,linked:true,enabled:true,state:'CURRENT',eligibility:'MATCH'}
+  const member={scopes:rows.map(r=>r.scope).join(' '),agent_id:agent,linked:true,enabled:true,state:'CURRENT',eligibility:'MATCH'}
   const routes=rows.map(r=>({agent_id:agent,scope:r.scope,expected_mode:r.execution_mode,
     expected_hash:r.route_hash,fleet:'MATCH',covered:true,required:true,declared:true,policy_enabled:true,finding:'VERIFIED'}))
   await page.route('**/fixture/certification/'+app,route=>route.fulfill({json:{members:[member],routes,sync:[]}}))
@@ -45,6 +45,12 @@ try{
   await page.getByText(/委托执行未关联员工/).waitFor()
   assert(await draft.isDisabled())
   member.linked=true
+  member.role_name="buyer"
+  member.role_scopes="proxy:api:orders_archive proxy:mcp:inventory"
+  await check.click()
+  await page.getByText(/超出角色权限上限/).waitFor()
+  assert(await draft.isDisabled())
+  member.role_scopes=member.scopes
   await check.click()
   await page.getByText('当前证据一致').waitFor()
   if(process.env.SCOPE_SCREENSHOT)await page.screenshot({path:process.env.SCOPE_SCREENSHOT,fullPage:true})

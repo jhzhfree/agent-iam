@@ -81,6 +81,10 @@ def release_findings(report, inventory, approved):
                     errors.append('APPROVED_HASH_DRIFT')
             if entry['execution_mode'] == 'on_behalf_of' and member.get('linked') is not True:
                 errors.append('USER_NOT_LINKED')
+        if scope not in (member.get('scopes') or '').split():
+            errors.append('OUTSIDE_BINDING')
+        if member.get('role_name') is not None and scope not in (member.get('role_scopes') or '').split():
+            errors.append('OUTSIDE_ROLE')
         if routes.get(scope, {}).get('required') is not True:
             errors.append('NOT_REQUIRED')
         if errors:

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,onBeforeUnmount} from 'vue'
+import {boundaryIssues} from './scopeBoundary'
 import {useI18n} from 'vue-i18n'
 type Row={agent:string;scope:string;execution_mode:string|null;route_hash:string|null;required:boolean;verified:boolean;issues:string[]}
 const props=defineProps<{app:string;api:(path:string)=>Promise<any>;rows:Row[];empty:number;workflowGaps:number;ticket:string}>()
@@ -37,6 +38,7 @@ async function review(download=false){
   for(const row of props.rows){
    const key=row.agent+' '+row.scope
    const m=members.get(row.agent),r=routes.get(key)
+   if(m)for(const issue of boundaryIssues(m,row.scope))gaps.add(key+' · '+t(issue))
    if(!m||m.enabled!==true||m.state!=='CURRENT'||m.blocked||!['MATCH','UNRESTRICTED'].includes(m.eligibility)||
       (m.valid_until!=null&&!(Date.parse(m.valid_until)>Date.now()))||data.sync.some((j:any)=>j.agent_id===row.agent))
      gaps.add(row.agent+' · '+t('bindingReview'))
