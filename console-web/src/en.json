@@ -105,6 +105,8 @@
   "crLocal": "IAM access was revoked locally. Check connectivity and client state before requeuing.",
   "crAttempts": "Attempts",
   "crSchedule": "Next attempt",
+  "syncWaiting": "Queued",
+  "syncHistory": "Recent remote deactivations (up to 20)",
   "crManual": "Needs attention",
   "crRetry": "Requeue",
   "crQueued": "Queued for disable",

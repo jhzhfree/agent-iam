@@ -105,6 +105,8 @@
   "crLocal": "IAM 本地撤权已生效。请排查外部连接和客户端状态后再重新排队。",
   "crAttempts": "已尝试",
   "crSchedule": "下次尝试",
+  "syncWaiting": "排队中",
+  "syncHistory": "最近已完成的远端停用（最多 20 条）",
   "crManual": "需要人工处理",
   "crRetry": "重新排队",
   "crQueued": "已加入停用队列",

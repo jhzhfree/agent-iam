@@ -18,10 +18,15 @@ public class Certification {
     @GetMapping
     List<Map<String,Object>> applications(){
         return api.db.queryForList("""
-            SELECT a.id,a.name,count(q.agent_id) FILTER (WHERE q.state IN ('NEW','DUE','CHANGED') OR EXISTS (
+            SELECT a.id,a.name,
+                (SELECT count(*) FROM certification_sync j WHERE j.app_id=a.id AND j.completed_at IS NULL
+                    AND j.next_attempt IS NULL) AS manual,
+                (SELECT count(*) FROM certification_sync j WHERE j.app_id=a.id AND j.completed_at IS NULL
+                    AND j.next_attempt IS NOT NULL) AS queued,
+                count(q.agent_id) FILTER (WHERE q.state IN ('NEW','DUE','CHANGED') OR EXISTS (
                 SELECT FROM separation_conflict c WHERE c.app_id=q.app_id AND c.agent_id=q.agent_id)) AS due
             FROM application a LEFT JOIN certification_queue q ON q.app_id=a.id
-            GROUP BY a.id ORDER BY due DESC,a.name,a.id
+            GROUP BY a.id ORDER BY manual DESC,queued DESC,due DESC,a.name,a.id
             """);
     }
 
@@ -85,7 +90,17 @@ public class Certification {
             row.put("covered",covered);
             if(covered)verified++;
         }
-        return Map.of("members",members,"routes",routes,"verified",verified,"sync",outstanding(app));
+        return Map.of("members",members,"routes",routes,"verified",verified,"sync",outstanding(app),"completed",completed(app));
+    }
+
+    List<Map<String,Object>> completed(UUID app){
+        return api.db.queryForList("""
+            SELECT j.id,j.batch,j.agent_id,a.name AS agent,d.ticket,j.attempts,j.completed_at
+            FROM certification_sync j JOIN agent a ON a.id=j.agent_id
+            JOIN binding_decision d ON d.batch=j.batch AND d.agent_id=j.agent_id AND d.app_id=j.app_id
+            WHERE j.app_id=? AND j.completed_at IS NOT NULL
+            ORDER BY j.completed_at DESC,j.id LIMIT 20
+            """,app);
     }
 
     List<Map<String,Object>> outstanding(UUID app){

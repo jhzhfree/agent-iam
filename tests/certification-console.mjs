@@ -63,7 +63,8 @@ try{
         }
         if(path.endsWith('/retry')&&method==='POST'){window.retried=path;sync[0].next_attempt='2026-05-20T14:00:00Z';return {queued:true}}
         if(method==='POST'){window.sent={path,data};return {batch:'B-7',count:2,sync_failed:0}}
-        return path==='certification'?[{id:'erp',name:'企业财务系统',due:2}]:{members,routes,verified:1,sync}
+        return path==='certification'?[{id:'erp',name:'企业财务系统',due:2,manual:1,queued:2}]:{members,routes,verified:1,sync,
+          completed:[{...sync[0],id:'job0',batch:'DONE-123',completed_at:'2026-12-25T10:00:00Z'}]}
       }
       createApp(Certification,{api}).use(createI18n({legacy:false,locale:'zh',messages:{zh}})).mount('#app')
     </script>`
@@ -109,6 +110,10 @@ try{
   await removal.getByText('当前绑定已无此权限').waitFor()
   await removal.locator('summary').click()
   const scope=page.locator('#certification')
+  assert.match(await scope.locator('option[value="erp"]').first().innerText(),/需要人工处理 1 · 排队中 2/)
+  await scope.locator('.synced summary').click()
+  assert(await scope.getByText(/DONE-123/).isVisible())
+  await scope.locator('.synced summary').click()
   const boxes=scope.locator('article input')
   await boxes.first().check()
   await scope.locator('.crbar label input').nth(2).check()

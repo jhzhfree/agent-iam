@@ -555,12 +555,18 @@ class GatewayDatabaseTest {
                 assertNull(cert.outstanding(other).getFirst().get("next_attempt"));
                 assertFalse(cert.attempt(null));
                 assertThrows(ResponseStatusException.class,()->cert.retry(app,job,admin));
+                var syncSummary=cert.applications().stream().filter(r->other.equals(r.get("id"))).findFirst().orElseThrow();
+                assertEquals(1L,syncSummary.get("manual"));
                 cert.retry(other,job,admin);
+                assertEquals(1L,cert.applications().stream().filter(r->other.equals(r.get("id"))).findFirst().orElseThrow().get("queued"));
                 assertThrows(ResponseStatusException.class,()->cert.retry(other,job,admin));
                 doNothing().when(kc).disable("batch-client");
                 assertTrue(cert.attempt(null));
                 assertFalse(cert.attempt(job));
                 assertTrue(cert.outstanding(other).isEmpty());
+                assertEquals(job,cert.completed(other).getFirst().get("id"));
+                assertFalse(cert.completed(other).toString().contains("batch-client"));
+                assertTrue(cert.completed(app).stream().noneMatch(r->job.equals(r.get("id"))));
                 // Reproduce a queued job whose enrollment no longer maps to the original client.
                 db.update("UPDATE certification_sync SET completed_at=NULL,next_attempt=now() WHERE id=?",job);
                 db.update("UPDATE enrollment SET kc_id='replacement' WHERE kc_id='batch-client'");

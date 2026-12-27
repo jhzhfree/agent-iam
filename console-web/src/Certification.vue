@@ -8,9 +8,9 @@ defineEmits<{inspect:[app:string]}>()
 const {t,locale}=useI18n()
 type Subject={valid_until?:string,blocked?:string,agent_id:string,agent:string,state:string,enabled:boolean,stamp:string,role_name?:string,role_scopes?:string,eligibility:string,scopes:string,linked:boolean,due_at?:string,reviewer?:string,ticket?:string}
 type Route={agent_id?:string,agent?:string,scope:string,target?:string,resource?:string,declared:boolean,required:boolean,policy_enabled:boolean,expected_mode?:string,execution_mode?:string,covered:boolean,finding:string,fleet:string}
-const apps=ref<{id:string,name:string,due:number}[]>([]),app=ref('')
+const apps=ref<{id:string,name:string,due:number,manual?:number,queued?:number}[]>([]),app=ref('')
 type SyncJob={id:string,batch:string,agent:string,agent_id:string,ticket:string,attempts:number,next_attempt?:string}
-const report=ref<{sync?:SyncJob[],members:Subject[],routes:Route[],verified:number}>()
+const report=ref<{completed?:(SyncJob & {completed_at:string})[],sync?:SyncJob[],members:Subject[],routes:Route[],verified:number}>()
 const selected=ref<string[]>([]),ticket=ref(''),query=ref(''),busy=ref(false),error=ref(''),result=ref('')
 const gaps=ref(false),due=ref(false)
 const ending=ref(false),now=ref(Date.now())
@@ -100,7 +100,7 @@ async function decide(action:string){
 <section id="certification">
  <div class="crbar">
   <select :aria-label="t('crApp')" v-model="app" :disabled="busy" @change="result='';ticket='';load()">
-   <option v-for="a in apps" :key="a.id" :value="a.id">{{a.name}} · {{t('crDue')}} {{a.due}} · {{a.id}}</option>
+   <option v-for="a in apps" :key="a.id" :value="a.id">{{a.name}}{{a.manual?' · '+t('crManual')+' '+a.manual:''}}{{a.queued?' · '+t('syncWaiting')+' '+a.queued:''}} · {{t('crDue')}} {{a.due}} · {{a.id}}</option>
   </select>
   <button :disabled="busy" @click="load">{{t('crScan')}}</button>
   <button v-if="app" @click="$emit('inspect',app)">{{t('crManage')}}</button>
@@ -143,6 +143,14 @@ async function decide(action:string){
     <button v-if="!job.next_attempt" :disabled="busy" @click="retry(job)">{{t('crRetry')}}</button>
    </div>
   </section>
+  <details v-if="report.completed?.length" class="synced">
+   <summary>{{t('syncHistory')}} · {{report.completed.length}}</summary>
+   <div v-for="job in report.completed" :key="job.id">
+    <b>{{job.agent}} · {{job.ticket}}</b>
+    <small>{{new Date(job.completed_at).toLocaleString(locale)}} · {{t('crAttempts')}} {{job.attempts}}</small>
+    <small>{{job.agent_id}} · {{job.batch}}</small>
+   </div>
+  </details>
   <p>{{t('crHint')}}</p>
   <div class="crbar" @input="selected=[]">
    <input type="search" :placeholder="t('crSearch')" :aria-label="t('crSearch')" v-model="query">
@@ -194,6 +202,10 @@ async function decide(action:string){
 .blocked{background:#fff1e1;color:#963a0b;padding:10px;border-radius:8px}
 .create select{flex:1 1 180px}
 @media(max-width:720px){.create select{flex-basis:100%}}
+.synced{background:#eefaf5;border:1px solid #b6dfce;border-radius:14px;padding:16px;color:#145741;overflow-wrap:anywhere}
+.synced summary{cursor:pointer;font-weight:600}
+.synced div{border-top:1px solid #c8e6da;margin-top:12px;padding-top:12px}
+.synced small{display:block}
 .sync{background:#fff8ee;border:1px solid #edc997;border-radius:14px;padding:16px;color:#844412}
 .sync .crbar{border-top:1px solid #eddbbc;padding-top:12px;justify-content:space-between;margin-bottom:0}
 .sync .crbar div{min-width:0}
