@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql"),new ClassPathResource("db/migration/V24__role_history.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql"),new ClassPathResource("db/migration/V24__role_history.sql"),new ClassPathResource("db/migration/V25__access_certification.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -320,12 +320,18 @@ class GatewayDatabaseTest {
                 var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
                 mapper.writeValue(file.toFile(),new FleetStatus.Snapshot(app,agent,scope,now,false,List.of(node)));
                 assertEquals(1,readFleet.get().get("matched"));
+                var cert=new Certification(api,fleet);
+                assertEquals(0,cert.inspect(app).get("verified"));
+                db.update("UPDATE protection_scope SET valid_until=now()+interval '1 hour'");
+                assertEquals(1,cert.inspect(app).get("verified"));
                 mapper.writeValue(file.toFile(),new FleetStatus.Snapshot(app,agent,scope,now-30,false,List.of(node)));
                 assertEquals(0,readFleet.get().get("matched"));
                 mapper.writeValue(file.toFile(),new FleetStatus.Snapshot(app,UUID.randomUUID(),scope,now,false,List.of(node)));
                 assertEquals("INVALID",readFleet.get().get("state"));
                 mapper.writeValue(file.toFile(),new FleetStatus.Snapshot(app,agent,scope,now,false,List.of(node,node)));
                 assertEquals("INVALID",readFleet.get().get("state"));
+                assertEquals(0,cert.inspect(app).get("verified"));
+                db.update("UPDATE protection_scope SET valid_until=now()-interval '1 second'");
                 java.nio.file.Files.delete(file);
                 java.nio.file.Files.delete(folder);
                 var staleBaseline=new Coverage.Entry(agent,scope,"autonomous","b".repeat(64),false,"OLD",7L);
@@ -373,6 +379,31 @@ class GatewayDatabaseTest {
                 verify(kc).disable("client");
                 denied.run();
                 assertEquals(1,db.queryForObject("SELECT count(*) FROM audit_event WHERE event_type='CREDENTIALS_REVOKED'",Integer.class));
+                UUID secondAgent=UUID.randomUUID();
+                db.update("INSERT INTO agent(id,name,mode) VALUES (?,'second','BOTH')",secondAgent);
+                api.bind(secondAgent,other,Map.of("local_subject","bob","scopes","proxy:api:orders proxy:mcp:ticket"),admin);
+                assertEquals(2,cert.applications().size());
+                var discovered=cert.inspect(other).get("routes").toString();
+                assertTrue(discovered.contains("proxy:mcp:ticket") && discovered.contains("proxy:api:orders"));
+                assertFalse(discovered.contains("alice"));
+                java.util.function.Function<UUID,Certification.Item> item=x->new Certification.Item(x,
+                    db.queryForObject("SELECT stamp FROM certification_queue WHERE app_id=? AND agent_id=?",String.class,other,x));
+                var retain=new Certification.Batch("RETAIN","IAM-9",List.of(item.apply(agent),item.apply(secondAgent)));
+                cert.decide(other,retain,admin);
+                assertThrows(ResponseStatusException.class,()->cert.decide(other,retain,admin));
+                assertEquals(2,db.queryForObject("SELECT count(*) FROM certification_queue WHERE state='CURRENT' AND app_id=?",Integer.class,other));
+                db.update("UPDATE binding_decision SET due_at=now()-interval '1 hour' WHERE app_id=?",other);
+                assertEquals(2,db.queryForObject("SELECT count(*) FROM certification_queue WHERE state='DUE' AND app_id=?",Integer.class,other));
+                var batch=new Certification.Batch("REVOKE","IAM-10",List.of(item.apply(agent),item.apply(secondAgent)));
+                UUID last=agent.compareTo(secondAgent)>0?agent:secondAgent;
+                db.update("UPDATE binding SET scopes=scopes||' more' WHERE app_id=? AND agent_id=?",other,last);
+                assertThrows(ResponseStatusException.class,()->cert.decide(other,batch,admin));
+                assertEquals(2,db.queryForObject("SELECT count(*) FROM binding WHERE app_id=? AND enabled",Integer.class,other));
+                assertEquals("CHANGED",db.queryForObject("SELECT state FROM certification_queue WHERE app_id=? AND agent_id=?",String.class,other,last));
+                cert.decide(other,new Certification.Batch("REVOKE","IAM-11",List.of(item.apply(agent),item.apply(secondAgent))),admin);
+                assertEquals(0,db.queryForObject("SELECT count(*) FROM binding WHERE app_id=? AND enabled",Integer.class,other));
+                assertThrows(ResponseStatusException.class,()->api.grant(secondAgent,other,"DPOP"));
+                assertTrue(db.queryForObject("SELECT enabled FROM binding WHERE app_id=? AND agent_id=?",Boolean.class,app,agent));
             } finally {
                 db.execute("DROP SCHEMA "+schema+" CASCADE");
             }

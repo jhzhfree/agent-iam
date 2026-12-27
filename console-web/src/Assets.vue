@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import Certification from './Certification.vue'
+const reviews=ref(false),panel=ref<{load:()=>Promise<void>}>()
 import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {useI18n} from 'vue-i18n'
-const props=defineProps<{api:(path:string)=>Promise<any>}>()
+const props=defineProps<{api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
 defineEmits<{inspect:[id:string],manage:[tab:string]}>()
 const {t}=useI18n()
 type Row={app_id:string,agent_id:string,application:string,agent:string,kind:string,scope:string,mode:string,finding:string,issue:boolean,linked:boolean,active:boolean,policy_enabled:boolean,declared:boolean}
@@ -26,10 +28,13 @@ function reset(delay=0){
 }
 onMounted(load)
 onUnmounted(()=>clearTimeout(timer))
-defineExpose({load})
+defineExpose({load:()=>reviews.value?panel.value?.load():load()})
 </script>
 <template>
 <div id="asset-center" :aria-busy="busy">
+ <button :aria-pressed="reviews" @click="reviews=!reviews;if(!reviews)load()">{{t(reviews?'crBack':'crOpen')}}</button>
+ <Certification v-if="reviews" ref="panel" :api="api" @inspect="id=>$emit('inspect',id)"/>
+ <template v-else>
  <div class="overview" v-if="stats">
   <div class="score" :style="{background:'conic-gradient(#48ebbf '+rate+'%,#ffffff26 0)'}"><b>{{stats.required?rate+'%':'—'}}</b></div>
   <div><b>{{t('acRate')}}</b><div>{{stats.verified}} / {{stats.required}}</div></div>
@@ -66,6 +71,7 @@ defineExpose({load})
  <div class="pages"><span>{{data.total}} {{t('acCount')}}</span>
  <button :disabled="busy||page===1" @click="page--;load()">{{t('acPrev')}}</button>{{page}}
  <button :disabled="busy||page*25>=data.total" @click="page++;load()">{{t('acNext')}}</button></div>
+ </template>
  </template>
 </div>
 </template>

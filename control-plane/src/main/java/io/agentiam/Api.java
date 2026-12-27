@@ -64,9 +64,16 @@ import java.util.*;
   audit(enabled?"APPLICATION_ENABLED":"APPLICATION_DISABLED",admin.getSubject(),id.toString());return Map.of("enabled",enabled,"keycloak_sync",synced?"OK":"FAILED");
  }
  @DeleteMapping("/api/v1/admin/agents/{agent}/bindings/{app}") Object revokeBinding(@PathVariable UUID agent,@PathVariable UUID app,@AuthenticationPrincipal Jwt admin){
-  var clients=tx.execute(st->{if(db.update("UPDATE binding SET enabled=false,assignment_revision=assignment_revision+1 WHERE agent_id=? AND app_id=?",agent,app)!=1)throw bad();var rows=db.queryForList("SELECT kc_id FROM enrollment WHERE agent_id=? AND app_id=? AND kc_id IS NOT NULL",agent,app);db.update("UPDATE enrollment SET status='REVOKED' WHERE agent_id=? AND app_id=?",agent,app);db.update("UPDATE api_key SET enabled=false WHERE agent_id=? AND app_id=?",agent,app);return rows;});
+  var clients=tx.execute(st->disableBinding(agent,app));
   boolean synced=true;for(var row:clients){try{kc.disable((String)row.get("kc_id"));}catch(Exception ex){synced=false;}}
   audit("BINDING_REVOKED",admin.getSubject(),agent+":"+app);return Map.of("status","REVOKED","keycloak_sync",synced?"OK":"FAILED");
+ }
+ List<Map<String,Object>> disableBinding(UUID agent,UUID app){
+  if(db.update("UPDATE binding SET enabled=false,assignment_revision=assignment_revision+1 WHERE agent_id=? AND app_id=?",agent,app)!=1)throw bad();
+  var rows=db.queryForList("SELECT kc_id FROM enrollment WHERE agent_id=? AND app_id=? AND kc_id IS NOT NULL",agent,app);
+  db.update("UPDATE enrollment SET status='REVOKED' WHERE agent_id=? AND app_id=?",agent,app);
+  db.update("UPDATE api_key SET enabled=false WHERE agent_id=? AND app_id=?",agent,app);
+  return rows;
  }
  @GetMapping("/api/v1/admin/bindings") Object bindings(){return db.queryForList("SELECT agent_id,app_id,local_subject,scopes,enabled,valid_until,group_id,assignment_revision,owner_id FROM binding LIMIT 100");}
  @PostMapping("/api/v1/admin/api-keys") Object createKey(@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){UUID agent=id(m,"agent_id"),app=id(m,"app_id"),id=UUID.randomUUID();var g=grant(agent,app,"API_KEY");String scope=scopes(m);if(!scopeSet(str(g,"scopes")).containsAll(scopeSet(scope)))throw bad();String secret=Crypto.random();db.update("INSERT INTO api_key(id,agent_id,app_id,secret_hash,scopes,binding_epoch,expires_at) VALUES(?,?,?,?,?,?,now()+interval '30 days')",id,agent,app,digest(secret),scope,g.get("binding_epoch"));audit("API_KEY_CREATED",admin.getSubject(),id.toString());return Map.of("id",id,"api_key","agk_"+id+"."+secret);}

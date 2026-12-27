@@ -1,0 +1,95 @@
+package io.agentiam;
+
+import java.util.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.transaction.annotation.*;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/v1/admin/certification")
+public class Certification {
+    private final Api api;
+    private final FleetStatus fleet;
+    Certification(Api api,FleetStatus fleet){this.api=api;this.fleet=fleet;}
+
+    @GetMapping
+    List<Map<String,Object>> applications(){
+        return api.db.queryForList("""
+            SELECT a.id,a.name,count(q.agent_id) FILTER (WHERE q.state IN ('NEW','DUE','CHANGED')) AS due
+            FROM application a LEFT JOIN certification_queue q ON q.app_id=a.id
+            GROUP BY a.id ORDER BY due DESC,a.name,a.id
+            """);
+    }
+
+    @GetMapping("/{app}")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    Map<String,Object> inspect(@PathVariable UUID app){
+        var members=api.db.queryForList("""
+            SELECT agent_id,agent,enabled,scopes,valid_until,linked,role_name,role_scopes,eligibility,
+                   reviewed_at,reviewer,ticket,due_at,stamp,state
+            FROM certification_queue WHERE app_id=? ORDER BY agent,agent_id
+            """,app);
+        var routes=api.db.queryForList("""
+            SELECT r.*,a.name AS agent FROM discovered_route r LEFT JOIN agent a ON a.id=r.agent_id
+            WHERE r.app_id=? ORDER BY a.name,r.agent_id,r.scope
+            """,app);
+        int verified=0;
+        for(var row:routes){
+            String status="NOT_CHECKED";
+            if("VERIFIED".equals(row.get("finding"))){
+                var result=(Map<?,?>)fleet.status(app,(UUID)row.get("agent_id"),(String)row.get("scope"));
+                status=(String)result.get("state");
+                if("CURRENT".equals(status)){
+                    var sample=(FleetStatus.Snapshot)result.get("snapshot");
+                    status=!sample.pending() && result.get("matched").equals(sample.nodes().size())?"MATCH":"DRIFT";
+                }
+            }
+            row.put("fleet",status);
+            boolean covered="MATCH".equals(status)&&Boolean.TRUE.equals(row.get("declared"))
+                &&Boolean.TRUE.equals(row.get("policy_enabled"));
+            row.put("covered",covered);
+            if(covered)verified++;
+        }
+        return Map.of("members",members,"routes",routes,"verified",verified);
+    }
+
+    record Item(UUID agent,String stamp){}
+    record Batch(String action,String ticket,List<Item> items){}
+    @PostMapping("/{app}")
+    Object decide(@PathVariable UUID app,@RequestBody Batch batch,@AuthenticationPrincipal Jwt admin){
+        boolean revoke="REVOKE".equals(batch.action());
+        if((!revoke&&!"RETAIN".equals(batch.action()))||batch.ticket()==null||
+           !batch.ticket().matches("[a-zA-Z0-9_.:-]{1,128}")||batch.items()==null||
+           batch.items().isEmpty()||batch.items().size()>50)throw Api.bad();
+        var selection=new TreeMap<UUID,String>();
+        for(var item:batch.items()){
+            if(item==null||item.agent()==null||item.stamp()==null||
+               selection.put(item.agent(),item.stamp())!=null)throw Api.bad();
+        }
+        UUID id=UUID.randomUUID();
+        var clients=api.tx.execute(tx->{
+            var disabled=new ArrayList<String>();
+            for(var item:selection.entrySet()){
+                UUID agent=item.getKey();
+                api.db.queryForList("SELECT agent_id FROM binding WHERE app_id=? AND agent_id=? FOR UPDATE",app,agent);
+                if(api.db.update("""
+                    INSERT INTO binding_decision(batch,app_id,agent_id,fingerprint,reviewer,ticket,action,due_at)
+                    SELECT ?,app_id,agent_id,fingerprint,?,?,?,
+                           CASE WHEN ? THEN NULL ELSE statement_timestamp()+interval '90 days' END
+                    FROM certification_queue WHERE app_id=? AND agent_id=? AND enabled AND stamp=?
+                    """,id,admin.getSubject(),batch.ticket(),batch.action(),revoke,app,agent,item.getValue())!=1)
+                    throw new ResponseStatusException(HttpStatus.CONFLICT,"STALE_CERTIFICATION");
+                if(revoke)for(var client:api.disableBinding(agent,app))disabled.add((String)client.get("kc_id"));
+                api.audit("CERTIFICATION_"+batch.action(),admin.getSubject(),app+":"+agent+":"+id+":"+batch.ticket());
+            }
+            return disabled;
+        });
+        int failed=0;
+        for(String client:clients)try{api.kc.disable(client);}catch(Exception ex){failed++;}
+        if(failed>0)api.audit("CERTIFICATION_SYNC_FAILED",admin.getSubject(),app+":"+id+":"+failed);
+        return Map.of("batch",id,"count",selection.size(),"sync_failed",failed);
+    }
+}

@@ -1,0 +1,61 @@
+// Isolated component smoke test. Run from agent-iam with the gateway web dependencies installed.
+import assert from 'node:assert/strict'
+import {createServer} from '../console-web/node_modules/vite/dist/node/index.js'
+const {chromium}=await import((process.env.GATEWAY_DIR||'../../ai-governance-gateway')+'/web/node_modules/playwright/index.mjs')
+const vite=await createServer({root:'console-web',server:{hmr:false,host:'127.0.0.1',port:5223}})
+await vite.listen()
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
+try{
+  const page=await browser.newPage()
+  page.setDefaultTimeout(10000)
+  page.on('pageerror',e=>console.error(e.message))
+  page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
+  await page.route(url=>url.pathname==='/',route=>route.fulfill({
+    contentType:'text/html; charset=utf-8',
+    body:`<div id="app"></div><script type="module">
+      import Certification from '/src/Certification.vue'
+      import {createApp} from '/node_modules/.vite/deps/vue.js'
+      import {createI18n} from '/node_modules/.vite/deps/vue-i18n.js'
+      import zh from '/src/zh.json'
+      import '/src/style.css?import'
+      const members=['订单复核助手','财务对账助手'].map((agent,i)=>({agent,agent_id:'agent-0'+i,
+        role_name:'财务审核岗',linked:true,eligibility:'MATCH',enabled:true,stamp:'s'+i,
+        scopes:i?'proxy:mcp:ledger':'proxy:api:orders',state:i?'NEW':'DUE'}))
+      const routes=members.map((m,i)=>({agent_id:m.agent_id,scope:m.scopes,resource:i?'ERP':'OMS',
+        target:i?'ledger.read':'orders.list',expected_mode:i?'autonomous':'on_behalf_of',
+        declared:true,policy_enabled:true,covered:!i,finding:i?'UNLISTED':'VERIFIED',fleet:i?'NOT_CHECKED':'MATCH'}))
+      const api=async(path,method,data)=>{
+        if(method==='POST'){window.sent={path,data};return {batch:'B-7',count:2,sync_failed:0}}
+        return path==='certification'?[{id:'erp',name:'企业财务系统',due:2}]:{members,routes,verified:1}
+      }
+      createApp(Certification,{api}).use(createI18n({legacy:false,locale:'zh',messages:{zh}})).mount('#app')
+    </script>`
+  }))
+  await page.goto(vite.resolvedUrls.local[0])
+  await page.getByText('proxy:mcp:ledger',{exact:true}).waitFor()
+  page.on('dialog',d=>d.accept())
+  const scope=page.locator('#certification')
+  const boxes=scope.locator('article input')
+  await boxes.first().check()
+  await scope.locator('.crbar label input').nth(1).check()
+  assert.equal(await boxes.count(),1)
+  await scope.locator('.crbar label input').nth(1).uncheck()
+  assert(!await boxes.first().isChecked())
+  await boxes.first().check()
+  await boxes.last().check()
+  const revoke=scope.locator('.danger')
+  assert(await revoke.isDisabled())
+  await scope.locator('.actions input').fill('IAM-031')
+  for(const width of [960,390]){
+    await page.setViewportSize({width,height:980})
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+    if(process.env.SHOTS)await scope.screenshot({path:process.env.SHOTS+'/cert'+width+'.png'})
+  }
+  await revoke.click()
+  await page.getByRole('status').waitFor()
+  assert.deepEqual(await page.evaluate(()=>window.sent),{path:'certification/erp',data:{ticket:'IAM-031',action:'REVOKE',items:[{agent:'agent-00',stamp:'s0'},{agent:'agent-01',stamp:'s1'}]}})
+  console.log('Certification filters, responsive view and explicit batch selection passed')
+}finally{
+  await browser.close()
+  await vite.close()
+}
