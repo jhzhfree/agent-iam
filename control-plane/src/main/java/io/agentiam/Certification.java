@@ -25,6 +25,35 @@ public class Certification {
             """);
     }
 
+    // Count IAM decisions only. Execution identifiers and employee data stay server-side.
+    @GetMapping("/{app}/usage")
+    @Transactional(readOnly=true, timeout=15)
+    List<Map<String,Object>> usage(@PathVariable UUID app) {
+        return api.db.queryForList("""
+            WITH activity AS (
+              SELECT actor, split_part(target,':',2)||':'||split_part(target,':',3)||':'||
+                     split_part(target,':',4) AS scope, split_part(target,':',5) AS mode,
+                     count(*) AS decisions, max(created_at) AS last_seen
+              FROM audit_event
+              WHERE event_type='GATEWAY_AUTHORIZED' AND split_part(target,':',1)=?
+                AND created_at BETWEEN statement_timestamp()-interval '720 hours' AND statement_timestamp()
+              GROUP BY 1,2,3
+            )
+            SELECT r.agent_id,r.scope,r.expected_mode,statement_timestamp() AS sampled_at,
+                   coalesce(a.decisions,0) AS decisions,a.last_seen,b.valid_until,
+                   CASE WHEN NOT b.enabled THEN 'DISABLED'
+                        WHEN b.valid_until<=statement_timestamp() THEN 'EXPIRED'
+                        WHEN b.valid_until<=statement_timestamp()+interval '168 hours' THEN 'EXPIRING'
+                        WHEN b.valid_until IS NULL THEN 'UNBOUNDED' ELSE 'ACTIVE' END AS lease,
+                   CASE WHEN r.expected_mode IS NULL THEN 'UNKNOWN'
+                        WHEN a.decisions IS NULL THEN 'NO_RECORD' ELSE 'OBSERVED' END AS activity
+            FROM discovered_route r JOIN binding b USING(app_id,agent_id)
+            LEFT JOIN activity a ON a.actor=r.agent_id::text AND a.scope=r.scope AND a.mode=r.expected_mode
+            WHERE r.app_id=? AND r.declared
+            ORDER BY r.agent_id,r.scope
+            """,app.toString(),app);
+    }
+
     @GetMapping("/{app}")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     Map<String,Object> inspect(@PathVariable UUID app){

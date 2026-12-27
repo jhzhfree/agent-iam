@@ -7,12 +7,12 @@ await vite.listen()
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 try{
   const page=await browser.newPage()
+  await page.route('**/favicon.ico',r=>r.fulfill({status:204}))
+  page.on('response',r=>{if(r.status()>=400)console.error(r.url())})
   page.setDefaultTimeout(10000)
   page.on('pageerror',e=>console.error(e.message))
   page.on('console',m=>{if(m.type()==='error')console.error(m.text())})
-  await page.route(url=>url.pathname==='/',route=>route.fulfill({
-    contentType:'text/html; charset=utf-8',
-    body:`<div id="app"></div><script type="module">
+  const html=`<div id="app"></div><script type="module">
       import Certification from '/src/Certification.vue'
       import {createApp} from '/node_modules/.vite/deps/vue.js'
       import {createI18n} from '/node_modules/.vite/deps/vue-i18n.js'
@@ -27,6 +27,14 @@ try{
       const sync=[{id:'job1',batch:'B-14',agent_id:'agent-02',agent:'历史报表助手',ticket:'IAM-018',attempts:5}]
       const rules=[]
       const api=async(path,method,data)=>{
+        if(path==='certification/erp/usage')return routes.map((r,i)=>({
+          ...r,activity:i?'NO_RECORD':'OBSERVED',decisions:i?0:18,last_seen:i?null:'2026-12-26T10:00:00Z',
+          lease:i?'UNBOUNDED':'EXPIRING',valid_until:i?null:'2026-12-30T00:00:00Z',sampled_at:'2026-12-27T00:00:00Z'
+        }))
+        if(path.endsWith('/revoke-credentials')&&method==='POST'){
+          window.requested=path
+          return {state:'PENDING',id:'REQ-526'}
+        }
         if(path.endsWith('/separation')){
           if(method==='POST'){
             rules.push({id:'pair',first_scope:data.first,second_scope:data.second,ticket:data.ticket})
@@ -46,10 +54,30 @@ try{
       }
       createApp(Certification,{api}).use(createI18n({legacy:false,locale:'zh',messages:{zh}})).mount('#app')
     </script>`
-  }))
-  await page.goto(vite.resolvedUrls.local[0])
+  await page.goto(vite.resolvedUrls.local[0]+'src/zh.json')
+  await page.setContent(html)
   await page.locator('.route').getByText('proxy:mcp:ledger',{exact:true}).waitFor()
+  const review=page.locator('.usage')
+  await review.getByText('最小权限复核').click()
+  await review.getByText('分析授权记录').click()
+  await review.getByText(/无授权记录待复核/).click()
+  assert.equal(await review.locator('.record').count(),1)
+  assert.match(await review.locator('.record').innerText(),/ledger/)
+  await review.getByText(/7 天内到期/).click()
+  assert.match(await review.locator('.record').innerText(),/orders/)
+  await review.getByText(/声明路由/).click()
+  assert.equal(await page.evaluate(()=>window.requested),undefined)
+  await review.getByText(/独立操作/).click()
+  if(process.env.USAGE_SCREENSHOT)await review.screenshot({path:process.env.USAGE_SCREENSHOT})
+  const request=review.getByText('申请撤销全部凭证').first()
+  page.once('dialog',d=>d.dismiss())
+  await request.click()
+  assert.equal(await page.evaluate(()=>window.requested),undefined)
   page.on('dialog',d=>d.accept())
+  await request.click()
+  await review.getByText(/REQ-526/).waitFor()
+  assert.equal(await page.evaluate(()=>window.requested),'agents/agent-00/revoke-credentials')
+  await review.getByText('最小权限复核').click()
   const scope=page.locator('#certification')
   const boxes=scope.locator('article input')
   await boxes.first().check()
@@ -74,7 +102,7 @@ try{
   await page.getByText(/下次尝试/).waitFor()
   assert.equal(await page.evaluate(()=>window.retried),'certification/erp/sync/job1/retry')
   assert.equal(await page.getByRole('button',{name:'重新排队'}).count(),0)
-  await scope.locator('summary').click()
+  await scope.locator('.sod > summary').click()
   await scope.locator('.create select').first().selectOption('proxy:api:orders')
   await scope.locator('.create select').last().selectOption('proxy:mcp:ledger')
   await scope.locator('.create input').fill('FIN-42')

@@ -321,6 +321,24 @@ class GatewayDatabaseTest {
                 mapper.writeValue(file.toFile(),new FleetStatus.Snapshot(app,agent,scope,now,false,List.of(node)));
                 assertEquals(1,readFleet.get().get("matched"));
                 var cert=new Certification(api,fleet);
+                tx.executeWithoutResult(status -> {
+                    status.setRollbackOnly();
+                    java.util.function.Supplier<Map<String,Object>> usage=()->cert.usage(app).stream()
+                        .filter(r->scope.equals(r.get("scope"))&&agent.equals(r.get("agent_id"))).findFirst().orElseThrow();
+                    assertEquals("OBSERVED",usage.get().get("activity"));
+                    db.update("UPDATE audit_event SET created_at=now()-interval '31 days' WHERE event_type='GATEWAY_AUTHORIZED'");
+                    for(String target:List.of(UUID.randomUUID()+":"+scope+":autonomous:x:null",app+":"+scope+":on_behalf_of:x:null",
+                            app+":"+scope+"_other:autonomous:x:null"))
+                        api.audit("GATEWAY_AUTHORIZED",agent.toString(),target);
+                    api.audit("GATEWAY_AUTHORIZED",UUID.randomUUID().toString(),app+":"+scope+":autonomous:x:null");
+                    assertEquals("NO_RECORD",usage.get().get("activity"));
+                    api.audit("GATEWAY_AUTHORIZED",agent.toString(),app+":"+scope+":autonomous:x:null");
+                    assertEquals(1L,usage.get().get("decisions"));
+                    db.update("UPDATE binding SET valid_until=now()+interval '2 days'");
+                    assertEquals("EXPIRING",usage.get().get("lease"));
+                    db.update("UPDATE binding SET valid_until=now()-interval '1 day'");
+                    assertEquals("EXPIRED",usage.get().get("lease"));
+                });
                 assertEquals(0,cert.inspect(app).get("verified"));
                 db.update("UPDATE protection_scope SET valid_until=now()+interval '1 hour'");
                 assertEquals(1,cert.inspect(app).get("verified"));
