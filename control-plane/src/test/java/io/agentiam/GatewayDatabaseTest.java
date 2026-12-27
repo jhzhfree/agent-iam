@@ -555,6 +555,9 @@ class GatewayDatabaseTest {
                 assertNull(cert.outstanding(other).getFirst().get("next_attempt"));
                 assertFalse(cert.attempt(null));
                 assertThrows(ResponseStatusException.class,()->cert.retry(app,job,admin));
+                var syncBatch=(UUID)batchResult.get("batch");
+                assertEquals(0L,cert.batchStatus(app,syncBatch).get("total"));
+                assertEquals(1L,cert.batchStatus(other,syncBatch).get("manual"));
                 var syncSummary=cert.applications().stream().filter(r->other.equals(r.get("id"))).findFirst().orElseThrow();
                 assertEquals(1L,syncSummary.get("manual"));
                 cert.retry(other,job,admin);
@@ -564,6 +567,17 @@ class GatewayDatabaseTest {
                 assertTrue(cert.attempt(null));
                 assertFalse(cert.attempt(job));
                 assertTrue(cert.outstanding(other).isEmpty());
+                assertEquals(1L,cert.batchStatus(other,syncBatch).get("completed"));
+                tx.executeWithoutResult(status->{
+                    db.update("""
+                        INSERT INTO certification_sync(batch,agent_id,app_id,enrollment_id,client,completed_at)
+                        SELECT ?,?,?,gen_random_uuid(),'fixture',CASE WHEN n<=21 THEN now() END
+                        FROM generate_series(1,22) n
+                        """,syncBatch,secondAgent,other);
+                    assertEquals(20,cert.completed(other).size());
+                    assertEquals(Map.of("total",23L,"completed",22L,"queued",1L,"manual",0L),cert.batchStatus(other,syncBatch));
+                    status.setRollbackOnly();
+                });
                 assertEquals(job,cert.completed(other).getFirst().get("id"));
                 assertFalse(cert.completed(other).toString().contains("batch-client"));
                 assertTrue(cert.completed(app).stream().noneMatch(r->job.equals(r.get("id"))));

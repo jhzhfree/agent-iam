@@ -93,6 +93,17 @@ public class Certification {
         return Map.of("members",members,"routes",routes,"verified",verified,"sync",outstanding(app),"completed",completed(app));
     }
 
+    @GetMapping("/{app}/sync/batches/{batch}")
+    Map<String,Object> batchStatus(@PathVariable UUID app,@PathVariable UUID batch){
+        return api.db.queryForMap("""
+            SELECT count(*) AS total,
+                count(completed_at) AS completed,
+                count(*) FILTER (WHERE completed_at IS NULL AND next_attempt IS NULL) AS manual,
+                count(*) FILTER (WHERE completed_at IS NULL AND next_attempt IS NOT NULL) AS queued
+            FROM certification_sync WHERE app_id=? AND batch=?
+            """,app,batch);
+    }
+
     List<Map<String,Object>> completed(UUID app){
         return api.db.queryForList("""
             SELECT j.id,j.batch,j.agent_id,a.name AS agent,d.ticket,j.attempts,j.completed_at

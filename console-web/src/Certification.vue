@@ -56,7 +56,20 @@ async function updateRule(action:string,r?:Rule){
  finally{busy.value=false}
 }
 const ready=computed(()=>!busy.value&&selected.value.length>0&&/^[a-zA-Z0-9_.:-]{1,128}$/.test(ticket.value))
+const batchId=ref('')
+const counts=ref<{total:number,completed:number,manual:number,queued:number}>()
+const validBatch=computed(()=>/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(batchId.value))
+async function lookup(){
+ if(busy.value||!validBatch.value)return
+ busy.value=true;error.value='';counts.value=undefined
+ try{
+  counts.value=await props.api('certification/'+app.value+'/sync/batches/'+batchId.value)
+ }catch{error.value=t('crError')}
+ finally{busy.value=false}
+}
 async function load(){
+ counts.value=undefined;batchId.value=''
+
  busy.value=true;error.value='';selected.value=[];report.value=undefined
  try{
   apps.value=await props.api('certification')
@@ -132,6 +145,17 @@ async function decide(action:string){
     <button :disabled="busy||!canCreate" @click="updateRule('CREATE')">{{t('sdCREATE')}}</button>
    </div>
   </details>
+  <form class="batchLookup" @submit.prevent="lookup">
+   <input v-model.trim="batchId" :disabled="busy" :placeholder="t('batchId')" :aria-label="t('batchId')" @input="counts=undefined">
+   <button :disabled="busy||!validBatch">{{t('batchSearch')}}</button>
+   <output v-if="counts">
+    <template v-if="counts.total">
+     <b>{{t('batchDone')}} {{counts.completed}} / {{counts.total}}</b>
+     · {{t('crManual')}} {{counts.manual}} · {{t('syncWaiting')}} {{counts.queued}}
+    </template>
+    <template v-else>{{t('batchEmpty')}}</template>
+   </output>
+  </form>
   <section v-if="report.sync?.length" class="sync">
    <b>{{t('crPending')}} · {{report.sync.length}}</b>
    <p>{{t('crLocal')}}</p>
@@ -202,6 +226,9 @@ async function decide(action:string){
 .blocked{background:#fff1e1;color:#963a0b;padding:10px;border-radius:8px}
 .create select{flex:1 1 180px}
 @media(max-width:720px){.create select{flex-basis:100%}}
+.batchLookup{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0}
+.batchLookup input{flex:1 1 340px;min-width:0}
+.batchLookup output{flex-basis:100%;padding:12px;border-radius:10px;background:#eef4ff;color:#22457a}
 .synced{background:#eefaf5;border:1px solid #b6dfce;border-radius:14px;padding:16px;color:#145741;overflow-wrap:anywhere}
 .synced summary{cursor:pointer;font-weight:600}
 .synced div{border-top:1px solid #c8e6da;margin-top:12px;padding-top:12px}

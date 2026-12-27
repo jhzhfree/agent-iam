@@ -29,6 +29,8 @@ try{
       members[0].scopes+=' proxy:mcp:inventory'
       const reviews=[]
       const api=async(path,method,data)=>{
+        if(path.startsWith('certification/erp/sync/batches/'))return path.endsWith('1')?
+          {total:23,completed:22,queued:1,manual:0}:{total:0,completed:0,queued:0,manual:0}
         if(path.endsWith('/scope-reviews')){
           if(method==='POST')reviews.push({...data,agent_id:data.agent,id:'req1',requester:'alice',state:'PENDING',mine:true,unchanged:true,declared:true,expires_at:'2027-01-01T00:00:00Z'})
           return reviews.map(r=>({...r,mine:!window.independent}))
@@ -114,6 +116,16 @@ try{
   await scope.locator('.synced summary').click()
   assert(await scope.getByText(/DONE-123/).isVisible())
   await scope.locator('.synced summary').click()
+  const batch=scope.locator('.batchLookup')
+  await batch.locator('input').fill('bad')
+  assert(await batch.locator('button').isDisabled())
+  await batch.locator('input').fill('00000000-0000-0000-0000-000000000001')
+  await batch.locator('button').click()
+  await batch.getByText(/已完成 22 .*23/).waitFor()
+  await batch.locator('input').fill('00000000-0000-0000-0000-000000000002')
+  assert.equal(await batch.locator('output').count(),0)
+  await batch.locator('button').click()
+  await batch.getByText(/未找到该批次/).waitFor()
   const boxes=scope.locator('article input')
   await boxes.first().check()
   await scope.locator('.crbar label input').nth(2).check()
