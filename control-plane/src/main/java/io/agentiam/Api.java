@@ -34,6 +34,8 @@ import java.util.*;
  Map<String,Object> grant(UUID a,UUID app,String type){
   var row=one("""
     SELECT b.local_subject,b.scopes,b.binding_epoch,a.mode agent_mode,p.mode app_mode,p.resource,
+           (SELECT string_agg(DISTINCT c.scope,' ') FROM separation_conflict c
+             WHERE c.app_id=b.app_id AND c.agent_id=b.agent_id) AS blocked,
            b.owner_id,b.group_id,b.assignment_revision,g.enabled group_enabled,g.scopes group_scopes,g.revision group_revision
     FROM binding b JOIN agent a ON a.id=b.agent_id JOIN application p ON p.id=b.app_id
     LEFT JOIN directory_user u ON u.id=b.owner_id
@@ -49,6 +51,12 @@ import java.util.*;
     """,a,app);
   if(!allows(row.get("agent_mode"),type)||!allows(row.get("app_mode"),type))throw denied();
   ApplicationGroups.restrict(row);
+  if(row.remove("blocked") instanceof String blocked){
+   var allowed=new TreeSet<>(scopeSet(str(row,"scopes")));
+   allowed.removeAll(scopeSet(blocked));
+   if(allowed.isEmpty())throw denied();
+   row.put("scopes",String.join(" ",allowed));
+  }
   return row;
  }
  @GetMapping("/health") Map<String,Object> health(){return Map.of("status","UP");}

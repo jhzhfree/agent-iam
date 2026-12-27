@@ -33,7 +33,7 @@ class GatewayDatabaseTest {
                     new ClassPathResource("db/migration/V6__organization.sql"),
                     new ClassPathResource("db/migration/V7__execution.sql"),
                     new ClassPathResource("db/migration/V8__workforce.sql"),
-                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql"),new ClassPathResource("db/migration/V24__role_history.sql"),new ClassPathResource("db/migration/V25__access_certification.sql"),new ClassPathResource("db/migration/V26__certification_sync.sql")).execute(source);
+                    new ClassPathResource("db/migration/V9__workforce_apps.sql"),new ClassPathResource("db/migration/V10__workforce_policy.sql"),new ClassPathResource("db/migration/V11__delegated_access.sql"),new ClassPathResource("db/migration/V12__identity_events.sql"),new ClassPathResource("db/migration/V13__disable_retry.sql"),new ClassPathResource("db/migration/V14__directory_runs.sql"),new ClassPathResource("db/migration/V15__coverage.sql"),new ClassPathResource("db/migration/V16__review_queue.sql"),new ClassPathResource("db/migration/V17__revocation_reviews.sql"),new ClassPathResource("db/migration/V18__route_release.sql"),new ClassPathResource("db/migration/V19__connector.sql"),new ClassPathResource("db/migration/V20__connector_history.sql"),new ClassPathResource("db/migration/V21__role_conditions.sql"),new ClassPathResource("db/migration/V22__role_review.sql"),new ClassPathResource("db/migration/V23__role_impact.sql"),new ClassPathResource("db/migration/V24__role_history.sql"),new ClassPathResource("db/migration/V25__access_certification.sql"),new ClassPathResource("db/migration/V26__certification_sync.sql"),new ClassPathResource("db/migration/V27__separation.sql")).execute(source);
                 var s=new Settings();
                 s.pepper=Crypto.random();
                 s.internal="https://issuer.invalid";
@@ -388,6 +388,28 @@ class GatewayDatabaseTest {
                 assertFalse(discovered.contains("alice"));
                 java.util.function.Function<UUID,Certification.Item> item=x->new Certification.Item(x,
                     db.queryForObject("SELECT stamp FROM certification_queue WHERE app_id=? AND agent_id=?",String.class,other,x));
+                var sod=new Separation(api);
+                var pair=new Separation.Pair("proxy:mcp:ticket","proxy:api:orders","SEC-12");
+                var rule=(UUID)((Map<?,?>)sod.create(other,pair,admin)).get("id");
+                assertThrows(ResponseStatusException.class,()->sod.create(other,new Separation.Pair(pair.second(),pair.first(),"SEC-13"),admin));
+                assertThrows(ResponseStatusException.class,()->api.grant(secondAgent,other,"DPOP"));
+                assertThrows(ResponseStatusException.class,()->cert.decide(other,new Certification.Batch("RETAIN","SEC-12",List.of(item.apply(secondAgent))),admin));
+                db.update("UPDATE binding SET owner_id=?,scopes=? WHERE app_id=? AND agent_id=?",employee,pair.first(),other,secondAgent);
+                db.update("UPDATE binding SET owner_id=?,scopes=? WHERE app_id=? AND agent_id=?",employee,pair.second()+" "+scope,other,agent);
+                assertEquals(scope,api.grant(agent,other,"API_KEY").get("scopes"));
+                assertThrows(ResponseStatusException.class,()->api.grant(secondAgent,other,"DPOP"));
+                assertTrue(cert.inspect(other).get("members").toString().contains("blocked=proxy:mcp:ticket"));
+                var expiredRemoval=(UUID)((Map<?,?>)sod.change(other,rule,new Separation.Change("REQUEST",null),admin)).get("request");
+                db.update("UPDATE separation_rule SET removal_at=now()-interval '73 hours' WHERE id=?",rule);
+                assertThrows(ResponseStatusException.class,()->sod.change(other,rule,new Separation.Change("APPROVE",expiredRemoval),peer));
+                assertTrue((Boolean)sod.list(other,peer).getFirst().get("expired"));
+                var removal=(UUID)((Map<?,?>)sod.change(other,rule,new Separation.Change("REQUEST",null),admin)).get("request");
+                assertThrows(ResponseStatusException.class,()->sod.change(other,rule,new Separation.Change("APPROVE",expiredRemoval),peer));
+                var approveRule=new Separation.Change("APPROVE",removal);
+                assertThrows(ResponseStatusException.class,()->sod.change(other,rule,approveRule,admin));
+                assertThrows(ResponseStatusException.class,()->sod.change(app,rule,approveRule,peer));
+                sod.change(other,rule,approveRule,peer);
+                assertEquals(pair.first(),api.grant(secondAgent,other,"DPOP").get("scopes"));
                 var retain=new Certification.Batch("RETAIN","IAM-9",List.of(item.apply(agent),item.apply(secondAgent)));
                 cert.decide(other,retain,admin);
                 assertThrows(ResponseStatusException.class,()->cert.decide(other,retain,admin));

@@ -523,6 +523,17 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   assert.equal((await manage(groups,'GET'))[0].revision,requirement.revision+2)
   assert.equal(await reconcile(),'MATCH')
   const reviewer=await login(chromium,dir,'reviewer')
+  const beforeSeparation=calls
+  const split=certification+'/separation'
+  const rule=await manage(split,'POST',{first:scope,second:'proxy:mcp:ticket',ticket:'SEC-15'})
+  await assert.rejects(invoke,/Proxy HTTP 403/)
+  assert.equal(calls,beforeSeparation)
+  const removal=await manage(split+'/'+rule.id,'POST',{action:'REQUEST'})
+  await assert.rejects(manage(split+'/'+rule.id,'POST',{action:'APPROVE',...removal}),/409/)
+  await manage(split+'/'+rule.id,'POST',{action:'APPROVE',...removal},reviewer)
+  assert.equal((await invoke()).output,'accepted')
+  assert.equal(calls,beforeSeparation+1)
+  console.log('Separation blocked an issued credential and required independent removal')
   const rolePath=groups+'/'+group.id
   async function reviewRole(data){
     const path=rolePath+'/conditions'
@@ -835,7 +846,7 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   await assert.rejects(new AgentClient(identity,keys,true).token(),/Token request failed 40[01]/)
   await assert.rejects(check,/Proxy HTTP 403/)
   await assert.rejects(useNew,/Proxy HTTP 403/)
-  assert.equal(calls,octop?5:3)
+  assert.equal(calls,octop?6:4) // includes one successful post-removal probe
   console.log('mTLS, live authorization, revocation and Keycloak client disable passed')
 }finally{
   server.kill()

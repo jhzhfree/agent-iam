@@ -12,6 +12,8 @@ class CoverageWatch(unittest.TestCase):
         inventory = dict(members=[dict(agent_id='a', state='DUE')], routes=[route, dict(route, agent_id='other', scope='private')])
         self.assertEqual(evaluate(report, inventory)['verified'], 1)
         self.assertEqual(evaluate(report, inventory)['review'], 'DUE')
+        inventory['members'][0]['blocked'] = live['scope']
+        self.assertEqual(evaluate(report, inventory)['review'], 'CONFLICT')
         route['expected_hash'] = 'changed'
         self.assertEqual(evaluate(report, inventory)['gaps'][0]['issues'], ['LIVE_HASH'])
         inventory['routes'].append(dict(route, scope='proxy:api:orders'))

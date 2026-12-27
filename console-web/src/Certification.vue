@@ -4,14 +4,14 @@ import {useI18n} from 'vue-i18n'
 const props=defineProps<{api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
 defineEmits<{inspect:[app:string]}>()
 const {t,locale}=useI18n()
-type Subject={agent_id:string,agent:string,state:string,enabled:boolean,stamp:string,role_name?:string,role_scopes?:string,eligibility:string,scopes:string,linked:boolean,due_at?:string,reviewer?:string,ticket?:string}
+type Subject={blocked?:string,agent_id:string,agent:string,state:string,enabled:boolean,stamp:string,role_name?:string,role_scopes?:string,eligibility:string,scopes:string,linked:boolean,due_at?:string,reviewer?:string,ticket?:string}
 type Route={agent_id?:string,agent?:string,scope:string,target?:string,resource?:string,declared:boolean,required:boolean,policy_enabled:boolean,expected_mode?:string,execution_mode?:string,covered:boolean,finding:string,fleet:string}
 const apps=ref<{id:string,name:string,due:number}[]>([]),app=ref('')
 type SyncJob={id:string,batch:string,agent:string,agent_id:string,ticket:string,attempts:number,next_attempt?:string}
 const report=ref<{sync?:SyncJob[],members:Subject[],routes:Route[],verified:number}>()
 const selected=ref<string[]>([]),ticket=ref(''),query=ref(''),busy=ref(false),error=ref(''),result=ref('')
 const gaps=ref(false),due=ref(false)
-const needs=(m:Subject)=>['NEW','CHANGED','DUE'].includes(m.state)
+const needs=(m:Subject)=>!!m.blocked||['NEW','CHANGED','DUE'].includes(m.state)
 const groups=computed(()=>{
  const byAgent=new Map<string,Route[]>()
  for(const r of report.value?.routes||[]){
@@ -29,13 +29,35 @@ const groups=computed(()=>{
    (!gaps.value||row.routes.some(r=>!r.covered))&&
    [row.name,row.key,row.member?.role_name,row.member?.scopes,...row.routes.flatMap(r=>[r.scope,r.target,r.resource])].join(' ').toLowerCase().includes(query.value.trim().toLowerCase()))
 })
+type Rule={id:string,first_scope:string,second_scope:string,ticket:string,removal_id?:string,mine:boolean,expired:boolean}
+const rules=ref<Rule[]>([]),first=ref(''),second=ref(''),reference=ref('')
+const conflicts=computed(()=>report.value?.members.filter(m=>m.blocked)||[])
+const choices=computed(()=>Array.from(new Set(report.value?.routes.map(r=>r.scope))).sort())
+const canCreate=computed(()=>first.value&&second.value&&first.value!==second.value&&/^[a-zA-Z0-9_.:-]{1,128}$/.test(reference.value))
+async function updateRule(action:string,r?:Rule){
+ if(busy.value||!confirm(t('sd'+action)+' · '+(r?.first_scope||first.value)+' / '+(r?.second_scope||second.value)+'?'))return
+ busy.value=true;error.value='';result.value=''
+ try{
+  const path='certification/'+app.value+'/separation'
+  if(r)await props.api(path+'/'+r.id,'POST',{action,request:action==='REQUEST'?null:r.removal_id})
+  else await props.api(path,'POST',{first:first.value,second:second.value,ticket:reference.value})
+  result.value=t('sdSaved')
+  await load()
+ }catch{error.value=t('crError')}
+ finally{busy.value=false}
+}
 const ready=computed(()=>!busy.value&&selected.value.length>0&&/^[a-zA-Z0-9_.:-]{1,128}$/.test(ticket.value))
 async function load(){
  busy.value=true;error.value='';selected.value=[];report.value=undefined
  try{
   apps.value=await props.api('certification')
   if(!app.value)app.value=apps.value[0]?.id||''
-  if(app.value)report.value=await props.api('certification/'+app.value)
+  first.value='';second.value='';reference.value=''
+  if(app.value){
+   const base='certification/'+app.value
+   const [data,policy]=await Promise.all([props.api(base),props.api(base+'/separation')])
+   rules.value=policy;report.value=data
+  }
  }catch{error.value=t('crError')}
  finally{busy.value=false}
 }
@@ -81,6 +103,24 @@ async function decide(action:string){
    <div><b>{{report.verified}} / {{report.routes.length}}</b>{{t('crCoverage')}}</div>
    <div><b>{{report.routes.length-report.verified}}</b>{{t('crGaps')}}</div>
   </div>
+  <details class="sod" :open="conflicts.length>0">
+   <summary>{{t('sdTitle')}} · {{rules.length}}　{{t('sdConflict')}} · {{conflicts.length}}</summary>
+   <p>{{t('sdHint')}}</p>
+   <div v-for="r in rules" :key="r.id" class="crbar pair">
+    <div><b>{{r.first_scope}} ⟷ {{r.second_scope}}</b><small>{{r.ticket}} · {{t(!r.removal_id?'sdActive':r.expired?'sdExpired':'sdPending')}}</small></div>
+    <button v-if="!r.removal_id||r.expired" :disabled="busy" @click="updateRule('REQUEST',r)">{{t('sdREQUEST')}}</button>
+    <template v-else>
+     <button v-if="!r.mine" :disabled="busy" @click="updateRule('APPROVE',r)">{{t('sdAPPROVE')}}</button>
+     <button :disabled="busy" @click="updateRule('CANCEL',r)">{{t('sdCANCEL')}}</button>
+    </template>
+   </div>
+   <div class="crbar create">
+    <select :aria-label="t('sdA')" v-model="first"><option value="">{{t('sdA')}}</option><option v-for="s in choices" :key="s">{{s}}</option></select>
+    <select :aria-label="t('sdB')" v-model="second"><option value="">{{t('sdB')}}</option><option v-for="s in choices" :disabled="s===first" :key="s">{{s}}</option></select>
+    <input :aria-label="t('crTicket')" :placeholder="t('crTicket')" maxlength="128" v-model.trim="reference">
+    <button :disabled="busy||!canCreate" @click="updateRule('CREATE')">{{t('sdCREATE')}}</button>
+   </div>
+  </details>
   <section v-if="report.sync?.length" class="sync">
    <b>{{t('crPending')}} · {{report.sync.length}}</b>
    <p>{{t('crLocal')}}</p>
@@ -101,7 +141,7 @@ async function decide(action:string){
   <div class="crbar actions">
    <b>{{t('crPicked')}} {{selected.length}} / 50</b>
    <input v-model.trim="ticket" maxlength="128" :placeholder="t('crTicket')" :aria-label="t('crTicket')">
-   <button :disabled="!ready" @click="decide('RETAIN')">{{t('crKeep')}}</button>
+   <button :disabled="!ready||conflicts.some(m=>selected.includes(m.agent_id))" @click="decide('RETAIN')">{{t('crKeep')}}</button>
    <button class="danger" :disabled="!ready" @click="decide('REVOKE')">{{t('crRevoke')}}</button>
   </div>
   <p v-if="!groups.length">{{t('crEmpty')}}</p>
@@ -109,11 +149,12 @@ async function decide(action:string){
    <div class="crbar">
     <label><input v-if="row.member?.enabled" type="checkbox" v-model="selected" :value="row.key"
       :disabled="busy||(!selected.includes(row.key)&&selected.length>=50)">{{row.name}}</label>
-    <b v-if="row.member" :class="{warn:needs(row.member)}">{{t('cr'+row.member.state)}}</b>
+    <b v-if="row.member" :class="{warn:needs(row.member)}">{{row.member.blocked?t('sdConflict'):t('cr'+row.member.state)}}</b>
     <small>{{row.key}}</small>
    </div>
    <template v-if="row.member">
     <p>{{row.member.role_name||t('crDirect')}} · {{row.member.eligibility}} · {{row.member.linked?t('crLinked'):t('crUnlinked')}}</p>
+    <p class="blocked" v-if="row.member.blocked">{{t('sdBlocked')}} · {{row.member.blocked}}</p>
     <small>{{t('crScopes')}} · {{row.member.scopes}}</small>
     <small v-if="row.member.role_scopes">{{t('crCeiling')}} · {{row.member.role_scopes}}</small>
     <small v-if="row.member.due_at">{{t('crNext')}} · {{new Date(row.member.due_at).toLocaleDateString(locale)}} · {{row.member.ticket}} · {{row.member.reviewer}}</small>
@@ -128,6 +169,13 @@ async function decide(action:string){
 </section>
 </template>
 <style scoped>
+.sod{background:#f2f6ff;border:1px solid #c7d5ed;padding:16px;border-radius:14px;margin:12px 0}
+.sod summary{font-weight:700;cursor:pointer;color:#24466d}
+.pair{border-top:1px solid #c7d5ed;padding-top:12px}
+.pair div{flex:1 1 270px;min-width:0}
+.blocked{background:#fff1e1;color:#963a0b;padding:10px;border-radius:8px}
+.create select{flex:1 1 180px}
+@media(max-width:720px){.create select{flex-basis:100%}}
 .sync{background:#fff8ee;border:1px solid #edc997;border-radius:14px;padding:16px;color:#844412}
 .sync .crbar{border-top:1px solid #eddbbc;padding-top:12px;justify-content:space-between;margin-bottom:0}
 .sync .crbar div{min-width:0}

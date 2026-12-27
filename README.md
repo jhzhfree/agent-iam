@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [V5.15 职责分离与互斥权限](docs/zh-CN/certification.md#123-职责分离与互斥权限)
 - [V5.14 批量撤权与 Keycloak 停用重试](docs/zh-CN/certification.md#122-批量撤权与-keycloak-停用重试)
 - [V5.13 权限周期复核、批量撤权与覆盖巡检](docs/zh-CN/certification.md)
 - [V5.12 同类产品对比、限时审批与历史记录](docs/zh-CN/role.md#118-同类产品对比与限时审批)

@@ -34,7 +34,7 @@ def evaluate(report, inventory):
             gaps.append(dict(scope=scope, issues=sorted(issues)))
     total = len(routes.keys() | visible.keys())
     member = next((m for m in inventory['members'] if m['agent_id'] == report['agent']), None)
-    return dict(review=member['state'] if member else 'NO_BINDING', app=report['app'], agent=report['agent'], discovered=total,
+    return dict(review=('CONFLICT' if member.get('blocked') else member['state']) if member else 'NO_BINDING', app=report['app'], agent=report['agent'], discovered=total,
                 verified=total-len(gaps), gaps=gaps, unmapped=len(report['unmapped']))
 
 
@@ -51,7 +51,7 @@ def sweep(config):
     reviews = snapshot.get('workflow_reviews', 0)
     unassigned = [dict(app=app, scope=row['scope']) for app, data in inventories.items()
                   for row in data['routes'] if row['agent_id'] is None]
-    needs_review = sum(r['review'] in ('NEW', 'CHANGED', 'DUE') for r in reports)
+    needs_review = sum(r['review'] in ('NEW', 'CHANGED', 'DUE', 'CONFLICT') for r in reports)
     incomplete = reviews or unassigned or any(r['review'] == 'NO_BINDING' or r['gaps'] or r['unmapped'] or not r['discovered'] for r in reports)
     return dict(status='GAPS' if incomplete else 'VERIFIED', workloads=reports, workflow_reviews=reviews,
                 unassigned=unassigned, needs_review=needs_review)

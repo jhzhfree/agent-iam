@@ -18,7 +18,8 @@ public class Certification {
     @GetMapping
     List<Map<String,Object>> applications(){
         return api.db.queryForList("""
-            SELECT a.id,a.name,count(q.agent_id) FILTER (WHERE q.state IN ('NEW','DUE','CHANGED')) AS due
+            SELECT a.id,a.name,count(q.agent_id) FILTER (WHERE q.state IN ('NEW','DUE','CHANGED') OR EXISTS (
+                SELECT FROM separation_conflict c WHERE c.app_id=q.app_id AND c.agent_id=q.agent_id)) AS due
             FROM application a LEFT JOIN certification_queue q ON q.app_id=a.id
             GROUP BY a.id ORDER BY due DESC,a.name,a.id
             """);
@@ -29,8 +30,10 @@ public class Certification {
     Map<String,Object> inspect(@PathVariable UUID app){
         var members=api.db.queryForList("""
             SELECT agent_id,agent,enabled,scopes,valid_until,linked,role_name,role_scopes,eligibility,
-                   reviewed_at,reviewer,ticket,due_at,stamp,state
-            FROM certification_queue WHERE app_id=? ORDER BY agent,agent_id
+                   reviewed_at,reviewer,ticket,due_at,stamp,state,
+                   (SELECT string_agg(DISTINCT c.scope,' ' ORDER BY c.scope) FROM separation_conflict c
+                    WHERE c.app_id=q.app_id AND c.agent_id=q.agent_id) AS blocked
+            FROM certification_queue q WHERE app_id=? ORDER BY agent,agent_id
             """,app);
         var routes=api.db.queryForList("""
             SELECT r.*,a.name AS agent FROM discovered_route r LEFT JOIN agent a ON a.id=r.agent_id
@@ -132,8 +135,9 @@ public class Certification {
                     INSERT INTO binding_decision(batch,app_id,agent_id,fingerprint,reviewer,ticket,action,due_at)
                     SELECT ?,app_id,agent_id,fingerprint,?,?,?,
                            CASE WHEN ? THEN NULL ELSE statement_timestamp()+interval '90 days' END
-                    FROM certification_queue WHERE app_id=? AND agent_id=? AND enabled AND stamp=?
-                    """,id,admin.getSubject(),batch.ticket(),batch.action(),revoke,app,agent,item.getValue())!=1)
+                    FROM certification_queue q WHERE app_id=? AND agent_id=? AND enabled AND stamp=?
+                      AND (? OR NOT EXISTS (SELECT FROM separation_conflict c WHERE c.app_id=q.app_id AND c.agent_id=q.agent_id))
+                    """,id,admin.getSubject(),batch.ticket(),batch.action(),revoke,app,agent,item.getValue(),revoke)!=1)
                     throw new ResponseStatusException(HttpStatus.CONFLICT,"STALE_CERTIFICATION");
                 if(revoke)for(var client:api.disableBinding(agent,app)){
                     disabled.add(api.db.queryForObject("""
