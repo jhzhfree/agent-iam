@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import EnterpriseScope from './EnterpriseScope.vue'
+const enterprise=ref(false)
 import Certification from './Certification.vue'
 const reviews=ref(false),panel=ref<{load:()=>Promise<void>}>()
 import {computed,onMounted,onUnmounted,ref} from 'vue'
@@ -28,12 +30,14 @@ function reset(delay=0){
 }
 onMounted(load)
 onUnmounted(()=>clearTimeout(timer))
-defineExpose({load:()=>reviews.value?panel.value?.load():load()})
+defineExpose({load:()=>enterprise.value||reviews.value?panel.value?.load():load()})
 </script>
 <template>
 <div id="asset-center" :aria-busy="busy">
- <button :aria-pressed="reviews" @click="reviews=!reviews;if(!reviews)load()">{{t(reviews?'crBack':'crOpen')}}</button>
- <Certification v-if="reviews" ref="panel" :api="api" @inspect="id=>$emit('inspect',id)"/>
+ <button :aria-pressed="enterprise" @click="enterprise=!enterprise;reviews=false;if(!enterprise)load()">{{t(enterprise?'crBack':'ecTitle')}}</button>
+ <button v-if="!enterprise" :aria-pressed="reviews" @click="reviews=!reviews;if(!reviews)load()">{{t(reviews?'crBack':'crOpen')}}</button>
+ <EnterpriseScope v-if="enterprise" ref="panel" :api="api" @inspect="id=>$emit('inspect',id)"/>
+ <Certification v-else-if="reviews" ref="panel" :api="api" @inspect="id=>$emit('inspect',id)"/>
  <template v-else>
  <div class="overview" v-if="stats">
   <div class="score" :style="{background:'conic-gradient(#48ebbf '+rate+'%,#ffffff26 0)'}"><b>{{stats.required?rate+'%':'—'}}</b></div>
