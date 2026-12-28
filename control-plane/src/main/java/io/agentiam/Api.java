@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbusds.jose.jwk.JWK;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.oauth2.jwt.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -85,15 +84,36 @@ import java.util.*;
   return rows;
  }
  @GetMapping("/api/v1/admin/bindings") Object bindings(){return db.queryForList("SELECT agent_id,app_id,local_subject,scopes,enabled,valid_until,group_id,assignment_revision,owner_id FROM binding LIMIT 100");}
+ // Other controllers read fields on this shared bean. Use explicit transactions to avoid a class proxy.
  private void lockIssuance(UUID agent,UUID app){
   one("SELECT agent_id FROM binding WHERE agent_id=? AND app_id=? FOR SHARE",agent,app);
  }
- @Transactional
- @PostMapping("/api/v1/admin/api-keys") Object createKey(@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){UUID agent=id(m,"agent_id"),app=id(m,"app_id"),id=UUID.randomUUID();lockIssuance(agent,app);var g=grant(agent,app,"API_KEY");String scope=scopes(m);if(!scopeSet(str(g,"scopes")).containsAll(scopeSet(scope)))throw bad();String secret=Crypto.random();db.update("INSERT INTO api_key(id,agent_id,app_id,secret_hash,scopes,binding_epoch,expires_at) VALUES(?,?,?,?,?,?,now()+interval '30 days')",id,agent,app,digest(secret),scope,g.get("binding_epoch"));audit("API_KEY_CREATED",admin.getSubject(),id.toString());return Map.of("id",id,"api_key","agk_"+id+"."+secret);}
+ @PostMapping("/api/v1/admin/api-keys") Object createKey(@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){
+  return tx.execute(status->{
+   UUID agent=id(m,"agent_id"),app=id(m,"app_id"),id=UUID.randomUUID();
+   lockIssuance(agent,app);
+   var g=grant(agent,app,"API_KEY");
+   String scope=scopes(m);
+   if(!scopeSet(str(g,"scopes")).containsAll(scopeSet(scope)))throw bad();
+   String secret=Crypto.random();
+   db.update("INSERT INTO api_key(id,agent_id,app_id,secret_hash,scopes,binding_epoch,expires_at) VALUES(?,?,?,?,?,?,now()+interval '30 days')",id,agent,app,digest(secret),scope,g.get("binding_epoch"));
+   audit("API_KEY_CREATED",admin.getSubject(),id.toString());
+   return Map.of("id",id,"api_key","agk_"+id+"."+secret);
+  });
+ }
  @GetMapping("/api/v1/admin/api-keys") Object keys(){return db.queryForList("SELECT id,agent_id,app_id,scopes,expires_at,enabled FROM api_key ORDER BY expires_at DESC LIMIT 100");}
  @DeleteMapping("/api/v1/admin/api-keys/{id}") Object revokeKey(@PathVariable UUID id,@AuthenticationPrincipal Jwt admin){db.update("UPDATE api_key SET enabled=false WHERE id=?",id);audit("API_KEY_REVOKED",admin.getSubject(),id.toString());return Map.of("status","REVOKED");}
- @Transactional
- @PostMapping("/api/v1/admin/enrollments") Object invite(@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){UUID agent=id(m,"agent_id"),app=id(m,"app_id"),id=UUID.randomUUID();lockIssuance(agent,app);var g=grant(agent,app,"DPOP");String code=Crypto.random();db.update("INSERT INTO enrollment(id,agent_id,app_id,code_hash,binding_epoch,expires_at) VALUES(?,?,?,?,?,now()+interval '10 minutes')",id,agent,app,digest(code),g.get("binding_epoch"));audit("ENROLLMENT_CREATED",admin.getSubject(),id.toString());return Map.of("id",id,"enrollment_code",code);}
+ @PostMapping("/api/v1/admin/enrollments") Object invite(@RequestBody Map<String,Object> m,@AuthenticationPrincipal Jwt admin){
+  return tx.execute(status->{
+   UUID agent=id(m,"agent_id"),app=id(m,"app_id"),id=UUID.randomUUID();
+   lockIssuance(agent,app);
+   var g=grant(agent,app,"DPOP");
+   String code=Crypto.random();
+   db.update("INSERT INTO enrollment(id,agent_id,app_id,code_hash,binding_epoch,expires_at) VALUES(?,?,?,?,?,now()+interval '10 minutes')",id,agent,app,digest(code),g.get("binding_epoch"));
+   audit("ENROLLMENT_CREATED",admin.getSubject(),id.toString());
+   return Map.of("id",id,"enrollment_code",code);
+  });
+ }
  @GetMapping("/api/v1/admin/enrollments") Object enrollments(){return db.queryForList("SELECT id,agent_id,app_id,status,expires_at,client_id,dpop_jkt FROM enrollment LIMIT 100");}
  @DeleteMapping("/api/v1/admin/enrollments/{id}") Object revokeEnrollment(@PathVariable UUID id,@AuthenticationPrincipal Jwt admin){var r=one("SELECT kc_id FROM enrollment WHERE id=?",id);db.update("UPDATE enrollment SET status='REVOKED' WHERE id=?",id);audit("ENROLLMENT_REVOKED",admin.getSubject(),id.toString());try{kc.disable((String)r.get("kc_id"));}catch(Exception ignored){return Map.of("status","REVOKED","keycloak_sync","FAILED");}return Map.of("status","REVOKED","keycloak_sync","OK");}
  @PostMapping("/api/v1/enrollment/challenges") Object challenge(@RequestBody Map<String,Object> m)throws Exception{

@@ -5,7 +5,8 @@ umask 077
 cd "$(dirname "$0")/.."
 node --check tests/keycloak-proxy.mjs
 export GATEWAY_DIR="${GATEWAY_DIR:-$(cd ../ai-governance-gateway && pwd)}"
-export CHROMIUM="${CHROMIUM:-$(command -v chromium)}"
+export CHROMIUM="${PLAYWRIGHT_CHROMIUM_EXECUTABLE:-${CHROMIUM:-}}"
+if [[ -z "$CHROMIUM" ]]; then unset CHROMIUM; fi
 test -f "$GATEWAY_DIR/web/node_modules/playwright/index.mjs"
 jar=control-plane/target/control-plane-0.1.0-alpha.1.jar
 test -f "$jar" || { echo "Run mvn package under control-plane first"; exit 1; }
@@ -51,7 +52,7 @@ python3 deploy/check-workforce-mfa.py "$LAB_DIR/deploy/generated/management-real
 export POSTGRES_PASSWORD=$(openssl rand -hex 32)
 pg=$(docker run --rm -d --name "$tag-pg" -e POSTGRES_DB=iam -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgres:17.6-bookworm@sha256:f3bd19c606e442c3d7bdfa8002e03fe260a1023351e0ea4598032022b68dd6e3)
 containers+=("$pg")
-redis=$(docker run --rm -d --name "$tag-redis" -p 127.0.0.1::6379 redis:7-alpine)
+redis=$(docker run --rm -d --name "$tag-redis" -p 127.0.0.1::6379 redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe)
 containers+=("$redis")
 kc=$(docker run --rm -d --name "$tag-kc" -p 127.0.0.1:8080:8080 \
   -v "$LAB_DIR/deploy/generated/agents-realm.json:/opt/keycloak/data/import/agents-realm.json:ro" \
