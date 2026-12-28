@@ -10,3 +10,7 @@
 联合打包还会运行 `bash tests/run-keycloak-proxy.sh`。使用独立测试机，预留回环端口 8080、8081、18443，并确保 Docker 可用。脚本启动固定摘要的 Keycloak、Redis 和 PostgreSQL，使用临时身份域验证打包后的 JAR。可用 GATEWAY_DIR 指向已安装 Web 依赖的网关目录。测试域与目标域隔离。
 
 复核接口必须在真实 Spring 容器启动后验证。Api 被多个控制器直接读取共享字段，给整个 Bean 引入事务代理可能导致代理上的字段未初始化。密钥创建与邀请使用 TransactionTemplate，在同一事务内锁定绑定、验证授权、写入凭证和审计。
+
+### 控制台入口
+
+Nginx 将 /health 精确转发给 control-plane:8081，/api/ 沿用控制面代理，其他前端路由回退到 index.html。运行 `bash tests/nginx-health.sh` 使用固定摘要的 Nginx 和容器内模拟上游验证路由。若已有企业反向代理，将规则合并到实际站点，按目标服务名调整上游。上线前核对 HTTPS /health 返回 JSON 且 status 为 UP，再比较根路径响应与 iam/web/index.html。健康端点只验证服务响应，依赖可用性另核对数据库、缓存、身份域和实际授权路径。
