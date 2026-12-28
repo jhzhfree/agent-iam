@@ -125,3 +125,9 @@
   .shell nav { scroll-padding-inline: 12px; }
   .shell nav button { scroll-margin-inline: 6px; }
 }
+.shell .header-actions .suite-launch {
+  justify-content: center;
+  align-items: center;
+  color: var(--suite-brand);
+}
+.shell .header-actions .suite-launch:hover { color: white; background: var(--suite-brand); }

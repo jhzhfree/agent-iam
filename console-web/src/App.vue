@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { suiteFor } from './suite'
+const suite = suiteFor('iam')
+
 import Assets from './Assets.vue'
 import Onboarding from './Onboarding.vue'
 import Revocations from './Revocations.vue'
@@ -61,7 +64,8 @@ function display(key:string,value:any){if(value===null||value===undefined)return
  </aside>
  <div class="work">
   <header><span>{{t('overview')}}　/　<b>{{t(tab)}}</b></span>
-   <div class="header-actions"><select v-model="locale" :aria-label="t('language')"><option value="en-US">English</option><option value="zh-CN">简体中文</option></select>
+   <div class="header-actions"><button v-if="suite.enabled" class="suite-launch" type="button" aria-haspopup="dialog" :aria-label="locale==='en-US' ? 'Switch platform' : '切换平台'" :title="locale==='en-US' ? 'Switch platform' : '切换平台'" @click="suite.open(locale==='en-US')"></button>
+<select v-model="locale" :aria-label="t('language')"><option value="en-US">English</option><option value="zh-CN">简体中文</option></select>
     <span class="avatar">{{String(kc.tokenParsed?.preferred_username||'A')[0].toUpperCase()}}</span>
     <button :title="t('logout')" :aria-label="t('logout')" @click="kc.logout({redirectUri:origin})"><Glyph name="logout"/></button>
    </div>
