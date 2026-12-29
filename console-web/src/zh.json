@@ -1,4 +1,8 @@
 {
+  "eacInbox": "EAC 审批 · 实例汇总",
+  "eacInboxScope": "只统计待审批业务调用。请前往 EAC 核对申请和执行权限。",
+  "eacLoading": "正在读取 EAC 审批…",
+  "eacConnect": "请检查 EAC 地址、证书和只读凭证。",
   "gatewayInbox": "网关审批 · 租户汇总",
   "gatewayInboxScope": "包含租户内所有待审请求，不计入个人待办。请在网关核对审批权限。",
   "gatewayLoading": "正在读取网关审批…",

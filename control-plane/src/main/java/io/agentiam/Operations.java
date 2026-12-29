@@ -44,6 +44,11 @@ public class Operations {
             "scopes",scopes,"routes",routes);
     }
 
+    @GetMapping("/eac-inbox")
+    Map<String,Object> eacInbox() {
+        return EacInbox.read(api.json,System.getenv("IAM_EAC_INBOX_URL"),System.getenv("IAM_EAC_INBOX_TOKEN_FILE"));
+    }
+
     @GetMapping("/gateway-inbox")
     Map<String,Object> gatewayInbox() {
         var counts=HoldReporter.inbox(api);

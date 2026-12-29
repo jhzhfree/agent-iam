@@ -17,6 +17,7 @@ try {
   let unavailable=false
   let resolved=false
   let extra=0
+  let eac={configured:true,available:true,counts:{pending:8,urgent:2}}
   let gateway={available:true,counts:{pending:12,urgent:3}}
   const review={id:'request-001',agent_id:'agent-01',name:'采购助手',requested_by:'demo',status:'PENDING',mine:false,created_at:'2026-04-01T08:00:00Z',expires_at:'2026-04-01T08:15:00Z'}
   const gap={app_id:'crm',agent_id:'sales',scope:'read:api:orders',application:'订单平台',agent:'销售助手',state:'TODO',required:true,finding:'MISSING',revision:1}
@@ -27,6 +28,7 @@ try {
     if(url.origin!==origin)return route.abort()
     if(url.pathname.startsWith('/api/')){
       if(route.request().method()!=='GET')return route.abort()
+      if(url.pathname.endsWith('/eac-inbox'))return route.fulfill({json:eac})
       if(url.pathname.endsWith('/gateway-inbox'))return route.fulfill({json:gateway})
       if(url.pathname.endsWith('/revocations')){
         if(unavailable)return route.fulfill({status:503,json:{}})
@@ -80,6 +82,7 @@ try {
     await page.locator('nav').getByRole('button',{name:'治理待办'}).click()
     await page.locator('.inbox[aria-busy=false]').waitFor()
     await page.locator('.gateway-inbox[aria-busy=false]').waitFor()
+    await page.locator('.eac-inbox[aria-busy=false]').waitFor({state:'attached'})
   }
   await openInbox()
   assert.equal(await inbox.locator('article').count(),4)
@@ -88,6 +91,20 @@ try {
     await page.setViewportSize({width,height:850})
     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Inbox overflow '+width)
     if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/inbox'+width+'.png',fullPage:true})
+  }
+  const eacCard=inbox.locator('.eac-inbox')
+  assert.deepEqual(await eacCard.locator('strong').allTextContents(),['8','2'])
+  for(const snapshot of [{configured:false,available:false},{configured:true,available:false},{configured:true,available:true,counts:{pending:0,urgent:0}}]){
+    eac=snapshot
+    const fresh=page.waitForResponse(r=>r.url().endsWith('/eac-inbox'))
+    await page.locator('.heading button').click()
+    await fresh
+    await page.locator('.eac-inbox[aria-busy=false]').waitFor({state:'attached'})
+    await page.locator('.gateway-inbox[aria-busy=false]').waitFor()
+    await page.locator('.inbox[aria-busy=false]').waitFor()
+    assert.equal(await eacCard.isVisible(),snapshot.configured)
+    assert.deepEqual(await eacCard.locator('strong').allTextContents(),snapshot.available?['0','0']:['—','—'])
+    assert.deepEqual(await inbox.locator('.gateway-inbox strong').allTextContents(),['12','3'])
   }
   const counts=inbox.locator('.gateway-inbox strong')
   assert.deepEqual(await counts.allTextContents(),['12','3'])
@@ -101,6 +118,7 @@ try {
     await page.locator('.heading button').click()
     await refreshed
     await page.locator('.gateway-inbox[aria-busy=false]').waitFor()
+    await page.locator('.eac-inbox[aria-busy=false]').waitFor({state:'attached'})
     await page.locator('.inbox[aria-busy=false]').waitFor()
     assert.deepEqual(await counts.allTextContents(),expected)
     assert.equal(await inbox.locator('article').count(),4)

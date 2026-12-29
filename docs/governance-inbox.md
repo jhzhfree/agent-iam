@@ -22,3 +22,12 @@
 治理待办使用独立卡片展示网关租户当前待审批数及其中五分钟内到期的数量。这里的“最近更新”是本次读取成功的本地时间。数量属于网关证书对应租户，不表示当前操作者有权审核这些请求。IAM 搜索、筛选和分页只作用于下方本地列表。要审批请前往具备相应授权的网关安全控制台。
 
 先部署支持 GET /api/v1/security/iam/inbox 的网关，按安全态势文档配置 IAM_HOLD_URL、专用证书和 iam_overview 权限，再部署 IAM。管理员通过 GET /api/v1/admin/operations/gateway-inbox 读取 available 和 counts。只传递 pending、urgent 两个非负整数，不转发管理员令牌。旧网关、缺少证书、权限不足或异常响应会显示不可用和横线，不沿用上次结果。其他 IAM 待办无需等待网关响应。
+
+## EAC 业务审批汇总（可选）
+
+启用前确认所有获准访问此管理接口的管理员都可以查看整个 EAC 实例的计数。需要按租户或审批人隔离时请保持关闭。汇总不参与 IAM 待办筛选与合计，审批操作仍在 EAC 完成。
+
+1. 在 EAC 设置 `EAC_IAM_INBOX_TOKEN_FILE`，为 IAM 单独生成随机凭证，例如将 `openssl rand -hex 32` 的输出直接写入秘密管理系统。两端通过只读文件挂载同一值。
+2. 在 IAM 控制面设置 `IAM_EAC_INBOX_URL=https://eac.internal/internal/iam/inbox` 和 `IAM_EAC_INBOX_TOKEN_FILE=/run/secrets/eac-inbox`。使用 JVM 信任的证书，禁止重定向、查询参数和 URL 内嵌凭证。文件路径必须为绝对路径。控制面使用专用凭证，不转发用户令牌。
+3. 刷新治理待办，检查 `GET /api/v1/admin/operations/eac-inbox`。两项均未配置时卡片隐藏。配置不完整、证书错误、超时或响应异常时显示暂不可用。仅当 available 为 true 时读取 counts.pending 和 counts.urgent，分别为未过期且有封存数据的待审调用数及其中五分钟内到期的数量。
+4. 轮换时同步替换两端文件并刷新验证。两端值不同期间汇总暂不可用。关闭时移除两端环境变量并重启对应服务。

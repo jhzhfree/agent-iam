@@ -9,6 +9,7 @@ import {suiteFor} from './suite'
 const props=defineProps<{api:(path:string)=>Promise<unknown>}>()
 const emit=defineEmits<{review:[id:string],route:[item:Route]}>()
 const {t,locale}=useI18n()
+const eac=ref<InstanceType<typeof GatewayInbox>>()
 const gateway=ref<InstanceType<typeof GatewayInbox>>()
 const suite=suiteFor('iam')
 const sources=['revocations','operations'] as const
@@ -35,7 +36,7 @@ async function load(){
   busy.value=false
 }
 onMounted(load)
-defineExpose({load:()=>{void gateway.value?.load();return load()}})
+defineExpose({load:()=>{void gateway.value?.load();void eac.value?.load();return load()}})
 const tasks=computed(()=>{
   const list:Task[]=[]
   for(const r of reviews.value||[]){
@@ -63,7 +64,10 @@ watch([filter,query],()=>page.value=0)
 <template>
 <section class="inbox" :aria-busy="busy">
  <div class="intro"><p>{{t('inboxHint')}}</p><button v-if="suite.enabled" @click="suite.open(locale==='en-US')" aria-haspopup="dialog">{{t('inboxPlatforms')}} ↗</button></div>
- <GatewayInbox ref="gateway" :api="api"/>
+ <div class="external">
+  <GatewayInbox ref="gateway" source="gateway" :api="api"/>
+  <GatewayInbox ref="eac" source="eac" :api="api"/>
+ </div>
  <div class="totals">
   <button v-for="(label,k) in labels" :key="k" :aria-pressed="filter===k" :disabled="!available(k)"
     @click="filter=filter===k?'all':k">{{t(label)}}<strong>{{available(k)?tasks.filter(x=>x.kind===k).length:'—'}}</strong></button>
@@ -90,6 +94,7 @@ watch([filter,query],()=>page.value=0)
 </section>
 </template>
 <style scoped>
+.external{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:14px;container-type:inline-size}
 .inbox{display:grid;gap:16px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
 .intro,.toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
 .intro p{margin:0;flex:1 1 320px;color:var(--suite-muted);line-height:1.7}

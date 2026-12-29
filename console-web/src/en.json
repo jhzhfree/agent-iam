@@ -1,4 +1,8 @@
 {
+  "eacInbox": "EAC approvals · instance",
+  "eacInboxScope": "Pending business calls only. Review requests and permissions in EAC.",
+  "eacLoading": "Loading EAC approvals…",
+  "eacConnect": "Check EAC endpoint, certificate and read-only credentials.",
   "gatewayInbox": "Gateway approvals · tenant",
   "gatewayInboxScope": "All pending requests in this tenant, separate from personal tasks. Check permissions at the gateway.",
   "gatewayLoading": "Loading gateway approvals…",
