@@ -24,6 +24,7 @@ IAM 实例与网关租户是不同统计范围，不能将两处拒绝次数相�
 |接口或权限|调用方|约束|
 |---|---|---|
 |GET /api/v1/admin/operations/overview|IAM 管理员|返回 iam、gateway 和 gateway_available，按管理员令牌主体计算可处理申请数|
+|GET /api/v1/security/iam/inbox|IAM 服务端的双向 TLS 客户端|需要 iam_overview，仅返回当前租户未过期待审数及五分钟内到期数，不含明细。|
 |GET /api/v1/security/iam/overview|IAM 服务端的双向 TLS 客户端|仅按证书绑定租户读取十个计数，不接受查询参数，不返回原始事件或用户标识|
 |iam_overview|网关 SEC_POLICY 中的显式授权|可单独授予，或与 iam_reporter 同时授予。仅有回传权限不能读取汇总，仅读汇总也不能提交撤权回执|
 

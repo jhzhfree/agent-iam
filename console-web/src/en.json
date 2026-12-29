@@ -1,4 +1,7 @@
 {
+  "gatewayInbox": "Gateway approvals · tenant",
+  "gatewayInboxScope": "All pending requests in this tenant, separate from personal tasks. Check permissions at the gateway.",
+  "gatewayLoading": "Loading gateway approvals…",
   "inbox": "Governance inbox",
   "inboxHint": "IAM revocation records (up to 200, pending first) and mandatory protection gaps. Review other approvals in their own consoles.",
   "inboxGaps": "Protection gaps",

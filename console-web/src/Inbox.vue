@@ -3,11 +3,13 @@ import {computed,onMounted,ref,watch} from 'vue'
 import {useI18n} from 'vue-i18n'
 import {matches,type Review} from './review'
 import type {Route} from './route'
+import GatewayInbox from './GatewayInbox.vue'
 import {suiteFor} from './suite'
 
 const props=defineProps<{api:(path:string)=>Promise<unknown>}>()
 const emit=defineEmits<{review:[id:string],route:[item:Route]}>()
 const {t,locale}=useI18n()
+const gateway=ref<InstanceType<typeof GatewayInbox>>()
 const suite=suiteFor('iam')
 const sources=['revocations','operations'] as const
 const reviews=ref<Review[]>(),routes=ref<Route[]>()
@@ -33,7 +35,7 @@ async function load(){
   busy.value=false
 }
 onMounted(load)
-defineExpose({load})
+defineExpose({load:()=>{void gateway.value?.load();return load()}})
 const tasks=computed(()=>{
   const list:Task[]=[]
   for(const r of reviews.value||[]){
@@ -61,6 +63,7 @@ watch([filter,query],()=>page.value=0)
 <template>
 <section class="inbox" :aria-busy="busy">
  <div class="intro"><p>{{t('inboxHint')}}</p><button v-if="suite.enabled" @click="suite.open(locale==='en-US')" aria-haspopup="dialog">{{t('inboxPlatforms')}} ↗</button></div>
+ <GatewayInbox ref="gateway" :api="api"/>
  <div class="totals">
   <button v-for="(label,k) in labels" :key="k" :aria-pressed="filter===k" :disabled="!available(k)"
     @click="filter=filter===k?'all':k">{{t(label)}}<strong>{{available(k)?tasks.filter(x=>x.kind===k).length:'—'}}</strong></button>

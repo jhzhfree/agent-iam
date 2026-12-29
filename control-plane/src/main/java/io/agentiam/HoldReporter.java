@@ -43,17 +43,26 @@ final class HoldReporter {
 
     // Aggregate counters only. Do not forward gateway error bodies or arbitrary JSON.
     static Map<String,Long> overview(Api api) {
+        return counters(api,"overview","total critical holds llm mcp agent api sent retry failed");
+    }
+
+    static Map<String,Long> inbox(Api api) {
+        var counts=counters(api,"inbox","pending urgent");
+        return !counts.isEmpty() && counts.get("urgent")<=counts.get("pending") ? counts : Map.of();
+    }
+
+    private static Map<String,Long> counters(Api api,String resource,String fields) {
         if(System.getenv("IAM_HOLD_URL")==null) return Map.of();
         try {
             var reporter=new HoldReporter();
             try(var client=reporter.client) {
-                var request=HttpRequest.newBuilder(reporter.endpoint.resolve("/api/v1/security/iam/overview"))
+                var request=HttpRequest.newBuilder(reporter.endpoint.resolve("/api/v1/security/iam/"+resource))
                     .timeout(Duration.ofSeconds(4)).GET().build();
                 var reply=client.send(request,HttpResponse.BodyHandlers.ofByteArray());
                 if(reply.statusCode()!=200 || reply.body().length>4096) return Map.of();
                 var json=api.json.readTree(reply.body());
                 var counts=new java.util.LinkedHashMap<String,Long>();
-                for(String field:"total critical holds llm mcp agent api sent retry failed".split(" ")) {
+                for(String field:fields.split(" ")) {
                     var value=json.path(field);
                     if(!value.isIntegralNumber()||!value.canConvertToLong()||value.longValue()<0) return Map.of();
                     counts.put(field,value.longValue());

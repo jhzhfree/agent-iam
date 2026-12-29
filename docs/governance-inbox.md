@@ -16,3 +16,9 @@
 ## 验证
 
 在 agent-iam 根目录执行 `bash deploy/verify-console.sh ../ai-governance-gateway`。需预先安装两个控制台的锁定依赖及 Chromium。shell-console.mjs 使用模拟管理员和只读数据，覆盖三种宽度、搜索、分页、双人审批边界、部分请求失败、语言切换和路由详情刷新。生产验收需使用两个真实管理账号确认审批签名、撤权结果及网关回执。
+
+## 网关审批汇总
+
+治理待办使用独立卡片展示网关租户当前待审批数及其中五分钟内到期的数量。这里的“最近更新”是本次读取成功的本地时间。数量属于网关证书对应租户，不表示当前操作者有权审核这些请求。IAM 搜索、筛选和分页只作用于下方本地列表。要审批请前往具备相应授权的网关安全控制台。
+
+先部署支持 GET /api/v1/security/iam/inbox 的网关，按安全态势文档配置 IAM_HOLD_URL、专用证书和 iam_overview 权限，再部署 IAM。管理员通过 GET /api/v1/admin/operations/gateway-inbox 读取 available 和 counts。只传递 pending、urgent 两个非负整数，不转发管理员令牌。旧网关、缺少证书、权限不足或异常响应会显示不可用和横线，不沿用上次结果。其他 IAM 待办无需等待网关响应。

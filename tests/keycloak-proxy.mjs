@@ -808,6 +808,10 @@ with set_config_context({"configurable":{"agent_id":"lab","user":7,"thread_id":"
   }
   const revokeRequest=await manage(revokePath,'POST',reference?{reference}:undefined)
   assert.equal(revokeRequest.state,'PENDING')
+  const inbox=await manage('operations/gateway-inbox','GET')
+  assert.equal(inbox.available,true)
+  assert.deepEqual(Object.keys(inbox.counts).sort(),['pending','urgent'])
+  assert.ok(inbox.counts.pending>=inbox.counts.urgent && inbox.counts.urgent>=0)
   const summary=await manage('operations/overview','GET')
   assert.equal(summary.gateway_available,true)
   assert.ok(summary.gateway.total>0)

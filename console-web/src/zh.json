@@ -1,4 +1,7 @@
 {
+  "gatewayInbox": "网关审批 · 租户汇总",
+  "gatewayInboxScope": "包含租户内所有待审请求，不计入个人待办。请在网关核对审批权限。",
+  "gatewayLoading": "正在读取网关审批…",
   "inbox": "治理待办",
   "inboxHint": "汇总 IAM 最多 200 条撤销记录（待审优先）与强制防护缺口。其他平台的审批请前往对应控制台。",
   "inboxGaps": "强制防护缺口",

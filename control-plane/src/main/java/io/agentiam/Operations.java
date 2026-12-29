@@ -44,6 +44,12 @@ public class Operations {
             "scopes",scopes,"routes",routes);
     }
 
+    @GetMapping("/gateway-inbox")
+    Map<String,Object> gatewayInbox() {
+        var counts=HoldReporter.inbox(api);
+        return Map.of("available",!counts.isEmpty(),"counts",counts);
+    }
+
     @GetMapping("/overview")
     Map<String,Object> overview(@AuthenticationPrincipal Jwt admin) {
         var gateway=HoldReporter.overview(api);
