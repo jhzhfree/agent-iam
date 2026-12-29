@@ -12,7 +12,13 @@ await vite.listen()
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM})
 try {
   const page=await browser.newPage()
+  page.setDefaultTimeout(8000)
   const errors=[]
+  let unavailable=false
+  let resolved=false
+  let extra=0
+  const review={id:'request-001',agent_id:'agent-01',name:'采购助手',requested_by:'demo',status:'PENDING',mine:false,created_at:'2026-04-01T08:00:00Z',expires_at:'2026-04-01T08:15:00Z'}
+  const gap={app_id:'crm',agent_id:'sales',scope:'read:api:orders',application:'订单平台',agent:'销售助手',state:'TODO',required:true,finding:'MISSING',revision:1}
   page.on('pageerror',e=>errors.push(e.message))
   const origin=new URL(vite.resolvedUrls.local[0]).origin
   await page.route('**/*',route=>{
@@ -20,6 +26,19 @@ try {
     if(url.origin!==origin)return route.abort()
     if(url.pathname.startsWith('/api/')){
       if(route.request().method()!=='GET')return route.abort()
+      if(url.pathname.endsWith('/revocations')){
+        if(unavailable)return route.fulfill({status:503,json:{}})
+        return route.fulfill({json:[review,
+          {...review,id:'request-002',mine:true,name:'合同助手'},
+          {...review,id:'request-003',status:'REVOKED',gateway_receipt:'PENDING',name:'报销助手'},
+          {...review,id:'request-004',status:'CANCELLED'},
+          ...Array.from({length:extra},(_,i)=>({...review,id:'page-'+i}))
+        ]})
+      }
+      if(url.pathname.endsWith('/operations'))return route.fulfill({json:[
+        {...gap,agent:resolved?'销售助手（已更新）':gap.agent},
+        {...gap,agent_id:'excluded',required:false},{...gap,agent_id:'verified',finding:'VERIFIED'}
+      ]})
       return route.fulfill({json:url.pathname.endsWith('/overview')?{
         gateway_available:true,gateway:{llm:83,mcp:27,agent:15,api:42},
         iam:{sampled_at:'2026-04-01T08:00:00Z',denied:2,pending:3,actionable:2,urgent:1,sync_issues:0}
@@ -54,7 +73,49 @@ try {
     assert(await trigger.evaluate(el=>el===document.activeElement))
     if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/iam'+width+'.png'})
   }
+  const inbox=page.locator('.inbox')
+  const openInbox=async()=>{
+    await page.locator('nav').getByRole('button',{name:'治理待办'}).click()
+    await page.locator('.inbox[aria-busy=false]').waitFor()
+  }
+  await openInbox()
+  assert.equal(await inbox.locator('article').count(),4)
+  assert.equal(await page.locator('.work main > .table').count(),0)
+  for(const width of [1366,390,320]){
+    await page.setViewportSize({width,height:850})
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Inbox overflow '+width)
+    if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/inbox'+width+'.png',fullPage:true})
+  }
+  await inbox.locator('.totals button').last().click()
+  assert.equal(await inbox.locator('article').count(),1)
+  await inbox.getByRole('button',{name:/合同助手/}).click()
+  await page.locator('[data-review="request-002"]').waitFor()
+  assert.equal(await page.locator('.rv-approve').count(),0)
+  await openInbox()
+  await inbox.getByRole('searchbox').fill('request-001')
+  assert.equal(await inbox.locator('article').count(),1)
+  await inbox.locator('article button').click()
+  await page.locator('[data-review="request-001"] .rv-approve').waitFor()
+  await openInbox()
+  unavailable=true
+  await page.locator('.heading button').click()
+  await inbox.getByRole('alert').waitFor()
+  assert.equal(await inbox.locator('article').count(),1)
+  assert.equal(await inbox.locator('.totals strong').first().textContent(),'—')
+  unavailable=false
+  resolved=true
+  await inbox.locator('article button').click()
+  await page.locator('#operations dialog[open]').getByText(/销售助手（已更新）/).waitFor()
+  await page.keyboard.press('Escape')
+  await openInbox()
+  extra=9
+  await page.locator('.heading button').click()
+  await inbox.getByRole('button',{name:'下一页'}).click()
+  assert.equal(await inbox.locator('article').count(),5)
+  await inbox.getByRole('searchbox').fill('page-7')
+  assert.equal(await inbox.locator('article').count(),1)
   await language.selectOption('en-US')
+  await page.getByRole('heading',{name:'Governance inbox'}).waitFor()
   await page.getByRole('button',{name:'Switch platform'}).click()
   await page.getByRole('dialog',{name:'Switch platform'}).getByRole('button',{name:'Close'}).click()
   await page.locator('dialog.suite-picker').waitFor({state:'detached'})

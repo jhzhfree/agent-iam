@@ -2,6 +2,7 @@
 
 通用 Agent 身份控制平台 / Universal Agent Identity Control Platform.
 
+- [治理待办与审批定位](docs/governance-inbox.md)
 - V5.16 发布构建入口为 deploy/build-release.sh，使用 JDK 21、Maven、Node 24 和隔离测试库，依赖由 console-web/package-lock.json 锁定。联合构建与回退参见网关仓库 docs/release.md。
 - [V5.15 职责分离与互斥权限](docs/zh-CN/certification.md#123-职责分离与互斥权限)
 - [V5.14 批量撤权与 Keycloak 停用重试](docs/zh-CN/certification.md#122-批量撤权与-keycloak-停用重试)

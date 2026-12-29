@@ -8,7 +8,7 @@ import type {Route} from './route'
 import RouteHistory from './RouteHistory.vue'
 import RouteGraph from './RouteGraph.vue'
 const graph=ref(false)
-const props=defineProps<{api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
+const props=defineProps<{initialRoute?:Route,api:(path:string,method?:string,data?:unknown)=>Promise<any>}>()
 defineEmits<{inspect:[id:string],reviews:[]}>()
 const {t,locale}=useI18n()
 const rows=ref<Route[]>([]),busy=ref(false),failed=ref(false),time=ref<Date>(),selected=ref<Route>()
@@ -36,12 +36,21 @@ function choose(r:Route){
  message.value=''
  modal.value?.showModal()
 }
+let pendingRoute=props.initialRoute
+const unavailable=ref(false)
 async function load(){
  void overview.value?.load()
  if(busy.value)return
  busy.value=true
  try{
   rows.value=await props.api('operations')
+  const target=pendingRoute
+  if(target){
+   pendingRoute=undefined
+   const fresh=rows.value.find(r=>r.agent_id===target.agent_id&&r.app_id===target.app_id&&r.scope===target.scope)
+   if(fresh)choose(fresh)
+   else unavailable.value=true
+  }
   time.value=new Date()
   failed.value=false
   if(!applications.value.some(([id])=>id===app.value))app.value=''
@@ -67,6 +76,7 @@ defineExpose({load})
 </script>
 <template>
 <div id="operations">
+ <p v-if="unavailable" role="status">{{t('inboxMissing')}}</p>
  <RiskOverview ref="overview" :api="api" @reviews="$emit('reviews')"/>
  <div class="opline"><span role="status" :class="{stale:failed}">{{failed?t('opStale'):time?t('opTime')+' '+time.toLocaleTimeString(locale):t('opLoading')}}</span>
  <select :aria-label="t('applications')" v-model="app"><option value="">{{t('opAllApps')}}</option><option v-for="[id,name] in applications" :key="id" :value="id">{{name}} · {{id.slice(0,6)}}</option></select></div>

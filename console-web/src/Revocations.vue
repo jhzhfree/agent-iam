@@ -1,14 +1,11 @@
 <script setup lang="ts">
 import {computed,ref,onMounted} from 'vue'
 import {useI18n} from 'vue-i18n'
-const props=defineProps<{api:(path:string,method?:string)=>Promise<any>}>()
+const props=defineProps<{initialId?:string,api:(path:string,method?:string)=>Promise<any>}>()
 const {t,locale}=useI18n()
-type Review={id:string,name:string,agent_id:string,reference:string|null,status:string,mine:boolean,requested_by:string,reviewed_by:string|null,created_at:string,expires_at:string,reviewed_at:string|null,keycloak_sync:string|null,gateway_receipt:string|null}
-const rows=ref<Review[]>([]),busy=ref(false),filter=ref('all'),search=ref(''),message=ref(''),error=ref('')
+import {matches,type Review} from './review'
+const rows=ref<Review[]>([]),busy=ref(false),filter=ref('all'),search=ref(props.initialId||''),message=ref(''),error=ref('')
 const filters=['all','mine','waiting','issues']
-const matches=(r:Review,key:string)=>key==='all'||(key==='issues'
- ?r.status==='REVOKED'&&(!r.keycloak_sync||r.keycloak_sync==='FAILED'||r.gateway_receipt==='PENDING')
- :r.status==='PENDING'&&r.mine===(key==='mine'))
 const visible=computed(()=>rows.value.filter(r=>matches(r,filter.value)&&[r.name,r.agent_id,r.id,r.reference,r.requested_by,r.reviewed_by].join(' ').toLowerCase().includes(search.value.trim().toLowerCase())))
 async function load(){
  if(busy.value)return
