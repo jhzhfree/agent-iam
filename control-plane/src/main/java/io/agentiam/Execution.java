@@ -106,6 +106,9 @@ public class Execution {
                       Map<String,Object> binding,Map<String,Object> reply){
         String mode=Api.str(request,"execution_mode"),execution=reference(Api.str(request,"execution_id"));
         if(!mode(mode)||!(request.get("mandatory") instanceof Boolean required))throw Api.denied();
+        // Only IAM resolves the owner and delegation from the authenticated binding.
+        if(request.containsKey("on_behalf_of") || request.containsKey("delegation_id")
+            || request.containsKey("delegation_ref"))throw Api.denied();
         var rows=api.db.queryForList("""
             SELECT *,valid_until>statement_timestamp() AS current_evidence FROM route_coverage
             WHERE agent_id=? AND app_id=? AND scope=?

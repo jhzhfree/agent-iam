@@ -189,6 +189,11 @@ class GatewayDatabaseTest {
                 assertEquals(2L,result.get("revision"));
                 assertEquals(scope,result.get("gateway_scope"));
                 assertEquals("autonomous",result.get("execution_mode"));
+                for (String field : List.of("on_behalf_of", "delegation_id", "delegation_ref")) {
+                    request.put(field, UUID.randomUUID().toString());
+                    denied.run();
+                    request.remove(field);
+                }
                 request.remove("execution_mode");
                 denied.run();
                 request.put("execution_mode","on_behalf_of");
