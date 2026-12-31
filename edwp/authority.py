@@ -1,0 +1,134 @@
+"""Loopback-only V0.1 authority. Operator provisioning is independent of task assignment."""
+
+import hashlib
+import hmac
+import json
+import os
+import time
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+import jwt
+from fastapi import FastAPI, Header, HTTPException
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+policy = Path(os.environ["EDWP_IAM_POLICY"])
+issuer = "urn:agent-iam:edwp"
+audience = "urn:edwp:repository.read"
+
+
+def digest(value):
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def approve(data, settings):
+    tenant, principal = data["tenant_id"], data["principal"]
+    rule = settings["tenants"][tenant][principal]
+    if not rule["active"] or data["resource"] not in rule["resources"]:
+        raise ValueError
+    if data["execution_mode"] == "ON_BEHALF_OF":
+        if (
+            data["on_behalf_of"] not in rule["delegates"]
+            or data["delegation_ref"] != data["task_id"]
+        ):
+            raise ValueError
+    elif (
+        data["execution_mode"] != "AUTONOMOUS" or "on_behalf_of" in data or "delegation_ref" in data
+    ):
+        raise ValueError
+    if (
+        data["workload_binding_ref"] not in rule["workers"]
+        or data["capability"] != "repository.read"
+    ):
+        raise ValueError
+    for key in (
+        "run_id",
+        "employee_id",
+        "task_id",
+        "run_principal_ref",
+        "workload_binding_ref",
+        "principal",
+        "tenant_id",
+    ):
+        UUID(data[key])
+    if data["expires"] <= int(time.time()) or data["lease_epoch"] < 1:
+        raise ValueError
+
+
+@app.post("/v1/{action}")
+def decide(action: str, body: dict, authorization: str = Header(default="")):
+    try:
+        settings = json.loads(policy.read_text())
+        if action not in ("issue", "verify", "confirm", "qualify"):
+            raise ValueError
+        secret = settings["verify" if action == "verify" else "issue"]
+        if len(secret) < 32 or not hmac.compare_digest("Bearer " + secret, authorization):
+            raise ValueError
+        data = body["context"]
+        if action == "qualify":
+            rule = settings["tenants"][data["tenant_id"]][data["principal"]]
+            if (
+                not rule["active"]
+                or not rule["workers"]
+                or data["resource"] not in rule["resources"]
+            ):
+                raise ValueError
+            return {"qualified": True}
+        approve(data, settings)
+        key = settings["signing"]
+        if len(key) < 32 or len({key, settings["issue"], settings["verify"]}) != 3:
+            raise ValueError
+        expected = {
+            "sub": data["run_principal_ref"],
+            "jti": data["run_id"],
+            "binding": digest(data),
+        }
+        if action == "issue":
+            now = int(time.time())
+            return {
+                "token": jwt.encode(
+                    dict(
+                        expected,
+                        iat=now,
+                        exp=min(data["expires"], now + 120),
+                        iss=issuer,
+                        aud=audience,
+                    ),
+                    key,
+                    algorithm="HS256",
+                )
+            }
+        claims = jwt.decode(
+            body["token"],
+            key,
+            algorithms=["HS256"],
+            audience=audience,
+            issuer=issuer,
+            options={"require": ["exp", "iat", "sub", "jti"], "strict_aud": True},
+        )
+        if any(claims[k] != v for k, v in expected.items()):
+            raise ValueError
+        # A valid signature must not revive a paused employee or a superseded lease.
+        current = httpx.post(
+            "http://127.0.0.1:18701/internal/live",
+            headers={"Authorization": "Bearer " + settings["attestor"]},
+            json={"id": data["run_id"], "epoch": data["lease_epoch"]},
+            timeout=2,
+            trust_env=False,
+        )
+        if current.status_code != 200 or digest(current.json()) != expected["binding"]:
+            raise ValueError
+        return {"active": True}
+    except (
+        httpx.HTTPError,
+        jwt.InvalidTokenError,
+        KeyError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        OSError,
+    ):
+        raise HTTPException(403, "binding denied") from None
