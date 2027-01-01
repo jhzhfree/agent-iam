@@ -7,3 +7,13 @@
 - 自主执行禁止带委托信息。代表用户执行要求指派人明确同意，任务 ID 作为本次只读委托引用，并检查独立的委托人白名单。
 
 这里的短期服务令牌与 Java 企业目录、外部 OIDC 和生产密钥管理系统尚未联邦。试点只允许隔离主机回环访问，勿将配置、令牌或签发服务暴露到外网。
+
+## 固定 HTTPS 查询授权
+
+与 Octop V8 控制面和 EAC 只读代理一起升级。在 iam.json 的 tenants → 租户 UUID → 员工主体 UUID 下保留 active、workers、delegates、resources，另增 http_routes。例中资源 TICKETS 也必须出现在 resources 中。
+
+```json
+{"http_routes":{"TICKETS":{"registry":"00000000-0000-4000-8000-000000000001","operation":"listTickets","path":"/tickets"}}}
+```
+
+三个字段必须与控制面登记版本和 EAC 映射完全一致。授权按主体、资源与固定操作生效。令牌受众为 urn:edwp:http.read，绑定完整运行上下文。缺少映射时不授予 HTTP 查询。撤销可将主体 active 设为 false。原仓库资源继续使用 urn:edwp:repository.read，勿为同一资源同时配置两种用途。

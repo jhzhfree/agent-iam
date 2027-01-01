@@ -15,7 +15,21 @@ from fastapi import FastAPI, Header, HTTPException
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 policy = Path(os.environ["EDWP_IAM_POLICY"])
 issuer = "urn:agent-iam:edwp"
-audience = "urn:edwp:repository.read"
+
+
+def capability(rule, data):
+    route = rule.get("http_routes", {}).get(data["resource"])
+    if route is None:
+        if "http_route" in data:
+            raise ValueError
+        return "repository.read"
+    if (
+        not isinstance(route, dict)
+        or set(route) != {"registry", "operation", "path"}
+        or data.get("http_route") != route
+    ):
+        raise ValueError
+    return "http.read"
 
 
 def digest(value):
@@ -39,9 +53,8 @@ def approve(data, settings):
         data["execution_mode"] != "AUTONOMOUS" or "on_behalf_of" in data or "delegation_ref" in data
     ):
         raise ValueError
-    if (
-        data["workload_binding_ref"] not in rule["workers"]
-        or data["capability"] != "repository.read"
+    if data["workload_binding_ref"] not in rule["workers"] or data["capability"] != capability(
+        rule, data
     ):
         raise ValueError
     for key in (
@@ -76,8 +89,10 @@ def decide(action: str, body: dict, authorization: str = Header(default="")):
                 or data["resource"] not in rule["resources"]
             ):
                 raise ValueError
+            capability(rule, data)
             return {"qualified": True}
         approve(data, settings)
+        audience = "urn:edwp:" + data["capability"]
         key = settings["signing"]
         if len(key) < 32 or len({key, settings["issue"], settings["verify"]}) != 3:
             raise ValueError
