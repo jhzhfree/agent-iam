@@ -1,0 +1,111 @@
+"""Regression checks for plan-scoped HTTP query grants."""
+
+import importlib.util
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi import HTTPException
+
+
+def uid():
+    return str(uuid4())
+
+
+class QueryGrantTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        policy = Path(folder.name) / "iam.json"
+        route = {
+            "registry": uid(),
+            "operation": "listTickets",
+            "path": "/tickets",
+            "query": {"status": ["open", "closed"]},
+        }
+        ctx = {
+            k: uid()
+            for k in (
+                "run_id",
+                "employee_id",
+                "task_id",
+                "run_principal_ref",
+                "workload_binding_ref",
+                "principal",
+                "tenant_id",
+            )
+        }
+        ctx.update(
+            resource="TICKETS",
+            http_route=route,
+            execution_mode="AUTONOMOUS",
+            capability="http.read",
+            query={"status": "open"},
+            expires=int(time.time()) + 120,
+            lease_epoch=1,
+        )
+        self.ctx = ctx
+        rule = {
+            "active": True,
+            "resources": ["TICKETS"],
+            "workers": [ctx["workload_binding_ref"]],
+            "http_routes": {"TICKETS": route},
+        }
+        self.keys = {name: uid() for name in ("issue", "verify", "signing", "attestor")}
+        policy.write_text(
+            json.dumps(
+                {**self.keys, "tenants": {ctx["tenant_id"]: {ctx["principal"]: rule}}}
+            )
+        )
+        spec = importlib.util.spec_from_file_location(
+            "test_authority", Path(__file__).with_name("authority.py")
+        )
+        self.auth = importlib.util.module_from_spec(spec)
+        with patch.dict(os.environ, EDWP_IAM_POLICY=str(policy)):
+            spec.loader.exec_module(self.auth)
+
+    def request(self, action, ctx, token=None):
+        key = self.keys["verify" if action == "verify" else "issue"]
+        return self.auth.decide(
+            action, {"context": ctx, "token": token}, "Bearer " + key
+        )
+
+    def test_issue_requires_exact_query(self):
+        for query in (
+            {},
+            {"status": "other"},
+            {"status": ["open"]},
+            {"status": "open", "extra": "1"},
+        ):
+            with self.subTest(query=query), self.assertRaises(HTTPException) as denied:
+                self.request("issue", dict(self.ctx, query=query))
+            self.assertEqual(denied.exception.status_code, 403)
+
+    def test_other_allowed_value_requires_new_grant(self):
+        token = self.request("issue", self.ctx)["token"]
+        changed = dict(self.ctx, query={"status": "closed"})
+        with patch.object(self.auth.httpx, "post") as live:
+            live.return_value.status_code = 200
+            live.return_value.json.return_value = self.ctx
+            self.assertTrue(self.request("verify", self.ctx, token)["active"])
+            live.reset_mock()
+            for action in ("verify", "confirm"):
+                with self.assertRaises(HTTPException) as denied:
+                    self.request(action, changed, token)
+                self.assertEqual(denied.exception.status_code, 403)
+            live.assert_not_called()
+            live.return_value.json.return_value = changed
+            self.assertTrue(
+                self.request(
+                    "verify", changed, self.request("issue", changed)["token"]
+                )["active"]
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()

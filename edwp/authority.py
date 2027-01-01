@@ -20,15 +20,23 @@ issuer = "urn:agent-iam:edwp"
 def capability(rule, data):
     route = rule.get("http_routes", {}).get(data["resource"])
     if route is None:
-        if "http_route" in data:
+        if "http_route" in data or "query" in data:
             raise ValueError
         return "repository.read"
     if (
         not isinstance(route, dict)
-        or set(route) != {"registry", "operation", "path"}
+        or set(route) - {"query"} != {"registry", "operation", "path"}
         or data.get("http_route") != route
     ):
         raise ValueError
+    if "query" in route:
+        schema = route["query"]
+        if (
+            not isinstance(schema, dict)
+            or not schema
+            or any(not isinstance(options, list) or not options for options in schema.values())
+        ):
+            raise ValueError
     return "http.read"
 
 
@@ -55,6 +63,14 @@ def approve(data, settings):
         raise ValueError
     if data["workload_binding_ref"] not in rule["workers"] or data["capability"] != capability(
         rule, data
+    ):
+        raise ValueError
+    schema = rule.get("http_routes", {}).get(data["resource"], {}).get("query", {})
+    query = data.get("query", {})
+    if (
+        not isinstance(query, dict)
+        or query.keys() != schema.keys()
+        or any(not isinstance(v, str) or v not in schema[k] for k, v in query.items())
     ):
         raise ValueError
     for key in (
