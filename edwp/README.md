@@ -21,3 +21,16 @@
 ### V9 查询参数
 
 在 http_routes 的对应路由对象中可增加 `"query":{"status":["open","closed"]}`。与控制面和 EAC 的映射保持一致，包括枚举顺序。签发、验证和成果确认均检查请求键集合与枚举值，令牌绑定包含实际选择的完整上下文。已有无参数映射无需修改。
+
+### V11 独立归档授权
+
+默认关闭。iam.json 顶层配置独立高熵 archive_signing（至少 32 字符，与原签发、验证和签名密钥分离）。在对应租户主体配置中，保留 active、resources 等原授权，额外配置以下规则。route 须与 Octop archives.json 完全相同，两个名单使用真人身份 UUID。
+
+```json
+{"archives":{"TICKETS":{
+  "route":{"registry":"registry-uuid","origin":"https://archive.example.org","submit":"/archive","lookup":"/archive/status"},
+  "operators":["operator-uuid"],"reviewers":["reviewer-uuid"]
+}}}
+```
+
+控制面在审批后通过 /v1/archivegrant 签发 30 秒令牌，EAC 通过 /v1/archiveverify 再查策略及绑定。归档和查证使用不同受众，令牌绑定申请、运行、成果摘要、路由及审批双方。IAM 信任控制面提供的审批记录，须保护签发服务凭证。移除规则或停用主体也会阻断后续结果查证，变更前请核对未结申请。

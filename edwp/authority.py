@@ -91,11 +91,13 @@ def approve(data, settings):
 def decide(action: str, body: dict, authorization: str = Header(default="")):
     try:
         settings = json.loads(policy.read_text())
-        if action not in ("issue", "verify", "confirm", "qualify"):
+        if action not in ("issue", "verify", "confirm", "qualify", "archivegrant", "archiveverify"):
             raise ValueError
-        secret = settings["verify" if action == "verify" else "issue"]
+        secret = settings["verify" if action in ("verify", "archiveverify") else "issue"]
         if len(secret) < 32 or not hmac.compare_digest("Bearer " + secret, authorization):
             raise ValueError
+        if action in ("archivegrant", "archiveverify"):
+            return archive_grant(action, body, settings)
         data = body["context"]
         if action == "qualify":
             rule = settings["tenants"][data["tenant_id"]][data["principal"]]
@@ -163,3 +165,46 @@ def decide(action: str, body: dict, authorization: str = Header(default="")):
         OSError,
     ):
         raise HTTPException(403, "binding denied") from None
+
+
+def archive_grant(action, body, settings):
+    ctx = body["context"]
+    rule = settings["tenants"][ctx["tenant_id"]][ctx["principal"]]
+    permit = rule["archives"][ctx["resource"]]
+    if (
+        not rule["active"]
+        or ctx["resource"] not in rule["resources"]
+        or ctx["action"] not in ("sendarchive", "checkarchive")
+        or permit["route"] != ctx["route"]
+        or ctx["creator"] not in permit["operators"]
+        or ctx["reviewer"] not in permit["reviewers"]
+        or ctx["creator"] == ctx["reviewer"]
+    ):
+        raise ValueError
+    for name in ("request", "run", "tenant_id", "principal", "creator", "reviewer"):
+        UUID(ctx[name])
+    key = settings["archive_signing"]
+    if len(key) < 32 or key in (settings["signing"], settings["verify"], settings["issue"]):
+        raise ValueError
+    audience = "urn:edwp:" + ctx["action"]
+    expected = {"sub": ctx["principal"], "jti": ctx["request"], "binding": digest(ctx)}
+    if action == "archivegrant":
+        now = int(time.time())
+        return {
+            "token": jwt.encode(
+                dict(expected, iat=now, exp=now + 30, iss=issuer, aud=audience),
+                key,
+                algorithm="HS256",
+            )
+        }
+    claims = jwt.decode(
+        body["token"],
+        key,
+        algorithms=["HS256"],
+        issuer=issuer,
+        audience=audience,
+        options={"require": ["iat", "exp"], "strict_aud": True},
+    )
+    if any(claims[k] != v for k, v in expected.items()):
+        raise ValueError
+    return {"active": True}

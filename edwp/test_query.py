@@ -58,9 +58,7 @@ class QueryGrantTest(unittest.TestCase):
         }
         self.keys = {name: uid() for name in ("issue", "verify", "signing", "attestor")}
         policy.write_text(
-            json.dumps(
-                {**self.keys, "tenants": {ctx["tenant_id"]: {ctx["principal"]: rule}}}
-            )
+            json.dumps({**self.keys, "tenants": {ctx["tenant_id"]: {ctx["principal"]: rule}}})
         )
         spec = importlib.util.spec_from_file_location(
             "test_authority", Path(__file__).with_name("authority.py")
@@ -71,9 +69,61 @@ class QueryGrantTest(unittest.TestCase):
 
     def request(self, action, ctx, token=None):
         key = self.keys["verify" if action == "verify" else "issue"]
-        return self.auth.decide(
-            action, {"context": ctx, "token": token}, "Bearer " + key
-        )
+        return self.auth.decide(action, {"context": ctx, "token": token}, "Bearer " + key)
+
+    def test_archive_scope_and_revocation(self):
+        settings = json.loads(self.auth.policy.read_text())
+        settings["archive_signing"] = uid()
+        tenant = self.ctx["tenant_id"]
+        principal = self.ctx["principal"]
+        rule = settings["tenants"][tenant][principal]
+        route = {
+            "registry": uid(),
+            "origin": "https://example.invalid",
+            "submit": "/archive",
+            "lookup": "/lookup",
+        }
+        ctx = {
+            "tenant_id": tenant,
+            "principal": principal,
+            "resource": "TICKETS",
+            "action": "sendarchive",
+            "request": uid(),
+            "run": uid(),
+            "digest": "a" * 64,
+            "creator": uid(),
+            "reviewer": uid(),
+            "route": route,
+        }
+        rule["archives"] = {
+            "TICKETS": {
+                "route": route,
+                "operators": [ctx["creator"]],
+                "reviewers": [ctx["reviewer"]],
+            }
+        }
+        self.auth.policy.write_text(json.dumps(settings))
+
+        def invoke(action, context, token=None):
+            key = settings["issue" if action == "archivegrant" else "verify"]
+            return self.auth.decide(action, {"context": context, "token": token}, "Bearer " + key)
+
+        token = invoke("archivegrant", ctx)["token"]
+        self.assertTrue(invoke("archiveverify", ctx, token)["active"])
+        for change in (
+            {"reviewer": ctx["creator"]},
+            {"action": "checkarchive"},
+            {"run": uid()},
+            {"digest": "b" * 64},
+            {"route": dict(route, submit="/other")},
+        ):
+            with self.assertRaises(HTTPException) as denied:
+                invoke("archiveverify", ctx | change, token)
+            self.assertEqual(denied.exception.status_code, 403)
+        rule["active"] = False
+        self.auth.policy.write_text(json.dumps(settings))
+        with self.assertRaises(HTTPException):
+            invoke("archiveverify", ctx, token)
 
     def test_issue_requires_exact_query(self):
         for query in (
@@ -101,9 +151,7 @@ class QueryGrantTest(unittest.TestCase):
             live.assert_not_called()
             live.return_value.json.return_value = changed
             self.assertTrue(
-                self.request(
-                    "verify", changed, self.request("issue", changed)["token"]
-                )["active"]
+                self.request("verify", changed, self.request("issue", changed)["token"])["active"]
             )
 
 
