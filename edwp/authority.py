@@ -7,7 +7,7 @@ import os
 import sqlite3
 import time
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import jwt
@@ -98,6 +98,7 @@ def decide(action: str, body: dict, authorization: str = Header(default="")):
             "portalidentity",
             "portaldirectory",
             "portalcontrol",
+            "portalrequests",
             "issue",
             "verify",
             "confirm",
@@ -340,14 +341,14 @@ def portal(action, body, cfg):
     result["applications"] = portal_apps(cfg, result)
     if cfg.get("controls") is True:
         result = controls(action, body, cfg, result)
-    elif action in ("portaldirectory", "portalcontrol"):
+    elif action in ("portaldirectory", "portalcontrol", "portalrequests"):
         raise ValueError
     if action == "portalexchange":
         result["token"] = token
     return result
 
 
-def portal_apps(cfg, identity):
+def portal_apps(cfg, identity, grant="grants"):
     """Return only fixed launch URLs granted to this tenant, exact group and role."""
     import re
     from urllib.parse import urlsplit
@@ -358,7 +359,7 @@ def portal_apps(cfg, identity):
         entry = directory.get(name)
         if not entry or entry.get("active") is not True:
             continue
-        roles = entry["grants"].get(identity["group"])
+        roles = entry.get(grant, {}).get(identity["group"])
         if not isinstance(roles, list) or identity["role"] not in roles:
             continue
         url = entry["url"]
@@ -423,13 +424,30 @@ def controls(action, body, cfg, identity):
     path = policy.resolve().with_name("portal-controls.db")
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=2)) as db:
         db.row_factory = sqlite3.Row
-        db.execute("BEGIN IMMEDIATE" if action == "portalcontrol" else "BEGIN")
+        db.execute("BEGIN IMMEDIATE" if action in ("portalcontrol", "portalrequests") else "BEGIN")
         blocked, epoch = effective_controls(db, tenant, actor)
         if "account" in blocked:
             raise ValueError
+        if cfg.get("requests") is True:
+            identity["requests"] = True
+            for row in db.execute(
+                "select * from portal_requests where tenant=? and applicant=? and state='APPROVED' and expires>?",
+                (tenant, actor, int(time.time())),
+            ):
+                eligible = eligible_apps(cfg, identity)
+                if row["app"] in eligible and row["binding"] == request_binding(
+                    identity, epoch, row["app"], eligible
+                ):
+                    identity["applications"][row["app"]] = eligible[row["app"]]
         for scope in blocked:
             identity["applications"].pop(scope, None)
         identity.update(directory_admin=admin, access_epoch=epoch)
+        if action == "portalrequests":
+            if cfg.get("requests") is not True or body["expected"] != identity:
+                raise ValueError
+            result = access_requests(db, cfg, identity, body["change"])
+            db.commit()
+            return result
         if action not in ("portaldirectory", "portalcontrol"):
             return identity
         if not admin or body["expected"] != identity:
@@ -456,6 +474,12 @@ def controls(action, body, cfg, identity):
                         values (?,?,?,?,?,?)""",
                 (tenant, actor, target["id"], scope, q["suspended"], reason.strip()),
             )
+            if cfg.get("requests") is True:
+                db.execute(
+                    """update portal_requests set state='REVOKED',revoker=?,revoked=?,revocation=?
+                       where tenant=? and applicant=? and state in ('PENDING','APPROVED')""",
+                    (actor, int(time.time()), "账号访问策略已变更", tenant, target["id"]),
+                )
             rows = directory(db, cfg, tenant)
         history = db.execute(
             """select actor,target,scope,suspended,reason,created,seq from access_changes
@@ -464,3 +488,154 @@ def controls(action, body, cfg, identity):
         ).fetchall()
         db.commit()
         return {"accounts": rows, "history": [dict(r) for r in history]}
+
+
+def eligible_apps(cfg, identity):
+    base = portal_apps(cfg, identity)
+    return {
+        app: url
+        for app, url in portal_apps(cfg, identity, "requestable").items()
+        if app not in base
+    }
+
+
+def request_binding(identity, epoch, app, eligible):
+    return digest(
+        [identity[k] for k in ("tenant", "id", "subject", "group", "role")]
+        + [epoch, app, eligible[app]]
+    )
+
+
+def access_requests(db, cfg, identity, q):
+    tenant, actor = identity["tenant"], identity["id"]
+    admin = identity["directory_admin"]
+    now = int(time.time())
+    db.execute(
+        "update portal_requests set state='EXPIRED' where tenant=? and state in ('PENDING','APPROVED') and expires<=?",
+        (tenant, now),
+    )
+    blocked, epoch = effective_controls(db, tenant, actor)
+    eligible = eligible_apps(cfg, identity)
+    if q:
+        op = q["op"]
+        reason = q["reason"]
+        if not isinstance(reason, str) or not 1 <= len(reason.strip()) <= 200:
+            raise ValueError
+        reason = reason.strip()
+        if op == "apply":
+            app = q["app"]
+            if (
+                admin
+                or app not in eligible
+                or app in blocked
+                or type(q["hours"]) is not int
+                or q["hours"] not in (1, 4, 24)
+            ):
+                raise ValueError
+            binding = request_binding(identity, epoch, app, eligible)
+            try:
+                db.execute(
+                    """insert into portal_requests
+                    (id,tenant,applicant,app,binding,hours,reason,created,state,expires)
+                    values(?,?,?,?,?,?,?,?,'PENDING',?)""",
+                    (
+                        str(uuid4()),
+                        tenant,
+                        actor,
+                        app,
+                        binding,
+                        q["hours"],
+                        reason,
+                        now,
+                        now + 86400,
+                    ),
+                )
+            except sqlite3.IntegrityError:
+                raise HTTPException(409, "already requested") from None
+        else:
+            row = db.execute(
+                "select * from portal_requests where tenant=? and id=?", (tenant, q["id"])
+            ).fetchone()
+            if not row or (not admin and actor != row["applicant"]):
+                raise ValueError
+            own = actor == row["applicant"]
+            if op == "revoke" and (own or admin):
+                if row["state"] != "APPROVED":
+                    raise HTTPException(409, "not active")
+                db.execute(
+                    "update portal_requests set state='REVOKED',revoker=?,revocation=?,revoked=? where id=?",
+                    (actor, reason, now, row["id"]),
+                )
+            else:
+                if row["state"] != "PENDING":
+                    raise HTTPException(409, "not pending")
+                if op == "cancel" and own:
+                    db.execute(
+                        "update portal_requests set state='CANCELLED',decision=?,reviewed=? where id=?",
+                        (reason, now, row["id"]),
+                    )
+                elif op in ("approve", "reject") and admin and not own:
+                    if op == "approve":
+                        validate_request(db, cfg, row, now)
+                    db.execute(
+                        """update portal_requests set state=?,reviewer=?,decision=?,reviewed=?,expires=? where id=?""",
+                        (
+                            "APPROVED" if op == "approve" else "REJECTED",
+                            actor,
+                            reason,
+                            now,
+                            now + row["hours"] * 3600,
+                            row["id"],
+                        ),
+                    )
+                else:
+                    raise ValueError
+    rows = db.execute(
+        """select id,applicant,app,hours,reason,created,state,reviewer,decision,reviewed,expires,revoked,revoker,revocation
+        from portal_requests where tenant=? and (? or applicant=?)
+        order by state='PENDING' desc,state='APPROVED' desc,created desc,id""",
+        (tenant, admin, actor),
+    ).fetchall()
+    active = [r for r in rows if r["state"] in ("PENDING", "APPROVED")]
+    history = [r for r in rows if r["state"] not in ("PENDING", "APPROVED")]
+    unavailable = set(blocked) | {r["app"] for r in active}
+    return {
+        "available": [] if admin else sorted(set(eligible) - unavailable),
+        "rows": [dict(r) for r in active + history[:30]],
+    }
+
+
+def validate_request(db, cfg, row, now):
+    tenant, target, app = row["tenant"], row["applicant"], row["app"]
+    matches = [
+        (sub, user)
+        for sub, user in cfg["subjects"].items()
+        if user["tenant"] == tenant and str(UUID(user["id"])) == target
+    ]
+    if len(matches) != 1:
+        raise ValueError
+    sub, user = matches[0]
+    group = cfg["assignments"][tenant][user["assignment"]] if "assignment" in user else user
+    if (
+        user["active"] is not True
+        or group["active"] is not True
+        or user.get("directory_admin")
+        or not user.get("valid_from", 0) <= now < user.get("valid_until", float("inf"))
+    ):
+        raise ValueError
+    identity = {
+        "tenant": tenant,
+        "id": target,
+        "subject": sub,
+        "role": group["role"],
+        "group": group["group"],
+    }
+    eligible = eligible_apps(cfg, identity)
+    blocked, epoch = effective_controls(db, tenant, target)
+    if (
+        "account" in blocked
+        or app in blocked
+        or app not in eligible
+        or row["binding"] != request_binding(identity, epoch, app, eligible)
+    ):
+        raise HTTPException(409, "policy changed")

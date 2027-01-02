@@ -209,6 +209,114 @@ class QueryGrantTest(unittest.TestCase):
         self.assertEqual(before["applications"], current("u")["applications"])
         self.assertNotEqual(before["access_epoch"], current("u")["access_epoch"])
 
+    def test_temporary_access_requests(self):
+        import sqlite3
+
+        tenant = uid()
+        user = {
+            "tenant": tenant,
+            "id": uid(),
+            "role": "reviewer",
+            "group": "/audit",
+            "active": True,
+        }
+        entry = {
+            "active": True,
+            "url": "https://kb.example.org",
+            "requestable": {"/audit": ["reviewer"]},
+        }
+        cfg = {
+            "subjects": {"user": user, "admin": user | {"id": uid(), "directory_admin": True}},
+            "applications": {tenant: {"akb": entry}},
+            "requests": True,
+        }
+        with sqlite3.connect(self.auth.policy.with_name("portal-controls.db")) as db:
+            db.executescript(Path(__file__).with_name("portal-controls.sql").read_text())
+
+        def identity(name):
+            return {"subject": name, "applications": {}, **cfg["subjects"][name]}
+
+        def current(name):
+            return self.auth.controls("portalidentity", {}, cfg, identity(name))
+
+        def request(name, **change):
+            return self.auth.controls(
+                "portalrequests", {"expected": current(name), "change": change}, cfg, identity(name)
+            )
+
+        apply = {"op": "apply", "reason": "lookup", "hours": 1, "app": "akb"}
+        with self.assertRaises(ValueError):
+            request("admin", **apply)
+        with self.assertRaises(ValueError):
+            request("user", **(apply | {"app": "iam"}))
+        row = request("user", **apply)["rows"][0]
+        decision = {"op": "approve", "id": row["id"], "reason": "reviewed"}
+        with self.assertRaises(HTTPException):
+            request("user", **apply)
+        with self.assertRaises(ValueError):
+            request("user", **decision)
+        with self.assertRaises(ValueError):
+            self.auth.controls(
+                "portalrequests",
+                {"expected": current("admin") | {"tenant": uid()}, "change": decision},
+                cfg,
+                identity("admin"),
+            )
+        cfg["subjects"]["foreign"] = cfg["subjects"]["admin"] | {"tenant": uid(), "id": uid()}
+        self.assertEqual(request("foreign")["rows"], [])
+        with self.assertRaises(ValueError):
+            request("foreign", **decision)
+        entry["url"] = "https://other.example.org"
+        with self.assertRaises(HTTPException):
+            request("admin", **decision)
+        entry["url"] = "https://kb.example.org"
+        approved = request("admin", **decision)["rows"][0]
+        self.assertEqual(current("user")["applications"], {"akb": entry["url"]})
+        with patch.object(self.auth.time, "time", return_value=approved["expires"]):
+            self.assertEqual(current("user")["applications"], {})
+            self.assertEqual(request("user")["rows"][0]["state"], "EXPIRED")
+        row = request("user", **apply)["rows"][0]
+        self.assertEqual(
+            request("user", op="cancel", reason="withdraw", id=row["id"])["available"], ["akb"]
+        )
+        row = request("user", **apply)["rows"][0]
+        request("admin", op="reject", reason="return", id=row["id"])
+        row = request("user", **apply)["rows"][0]
+        request("admin", op="approve", reason="reviewed", id=row["id"])
+        self.auth.controls(
+            "portalcontrol",
+            {
+                "expected": current("admin"),
+                "change": {
+                    "id": user["id"],
+                    "scope": "account",
+                    "reason": "suspend",
+                    "suspended": True,
+                    "version": 0,
+                },
+            },
+            cfg,
+            identity("admin"),
+        )
+        records = request("admin")["rows"]
+        self.assertEqual(next(r for r in records if r["id"] == row["id"])["state"], "REVOKED")
+        self.auth.controls(
+            "portalcontrol",
+            {
+                "expected": current("admin"),
+                "change": {
+                    "id": user["id"],
+                    "scope": "account",
+                    "reason": "resume",
+                    "suspended": False,
+                    "version": 1,
+                },
+            },
+            cfg,
+            identity("admin"),
+        )
+        self.assertEqual(request("user")["available"], ["akb"])
+
     def test_application_boundaries(self):
         tenant = uid()
         user = {"group": "/ops", "role": "operator", "tenant": tenant}
