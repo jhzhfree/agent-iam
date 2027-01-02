@@ -71,6 +71,56 @@ class QueryGrantTest(unittest.TestCase):
         key = self.keys["verify" if action == "verify" else "issue"]
         return self.auth.decide(action, {"context": ctx, "token": token}, "Bearer " + key)
 
+    def test_portal_introspection(self):
+        subject = uid()
+        cfg = {
+            "issuer": "https://iam.example/realms/lab",
+            "client": "edwp",
+            "secret": uid(),
+            "callback": "https://portal.example/sso/callback",
+            "subjects": {
+                subject: {
+                    "role": "operator",
+                    "id": uid(),
+                    "tenant": uid(),
+                    "active": True,
+                    "group": "/finance",
+                }
+            },
+        }
+        claims = {
+            "iss": cfg["issuer"],
+            "sub": subject,
+            "aud": ["edwp"],
+            "azp": "edwp",
+            "active": True,
+            "exp": time.time() + 60,
+            "groups": ["/finance"],
+            "typ": "Bearer",
+        }
+        with patch.object(self.auth.httpx, "post") as post:
+
+            def resolve(**changes):
+                post.return_value.json.return_value = claims | changes
+                return self.auth.portal("portalidentity", {"token": uid()}, cfg)
+
+            self.assertEqual(resolve()["id"], cfg["subjects"][subject]["id"])
+            for change in (
+                {"active": False},
+                {"iss": "wrong"},
+                {"aud": "other"},
+                {"sub": uid()},
+                {"groups": []},
+                {"exp": 0},
+                {"azp": "other"},
+                {"typ": "Refresh"},
+            ):
+                with self.assertRaises((KeyError, ValueError)):
+                    resolve(**change)
+            cfg["subjects"][subject]["role"] = "worker"
+            with self.assertRaises(ValueError):
+                resolve()
+
     def test_archive_scope_and_revocation(self):
         settings = json.loads(self.auth.policy.read_text())
         settings["archive_signing"] = uid()

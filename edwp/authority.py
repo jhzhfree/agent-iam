@@ -91,11 +91,23 @@ def approve(data, settings):
 def decide(action: str, body: dict, authorization: str = Header(default="")):
     try:
         settings = json.loads(policy.read_text())
-        if action not in ("issue", "verify", "confirm", "qualify", "archivegrant", "archiveverify"):
+        if action not in (
+            "portalstart",
+            "portalexchange",
+            "portalidentity",
+            "issue",
+            "verify",
+            "confirm",
+            "qualify",
+            "archivegrant",
+            "archiveverify",
+        ):
             raise ValueError
         secret = settings["verify" if action in ("verify", "archiveverify") else "issue"]
         if len(secret) < 32 or not hmac.compare_digest("Bearer " + secret, authorization):
             raise ValueError
+        if action.startswith("portal"):
+            return portal(action, body, settings["portal"])
         if action in ("archivegrant", "archiveverify"):
             return archive_grant(action, body, settings)
         data = body["context"]
@@ -216,3 +228,100 @@ def archive_grant(action, body, settings):
     if any(claims[k] != v for k, v in expected.items()):
         raise ValueError
     return {"active": True}
+
+
+def portal(action, body, cfg):
+    """Keycloak confidential client. Only Core can call these operations."""
+    from urllib.parse import urlencode, urlsplit
+
+    issuer_url = cfg["issuer"].rstrip("/")
+    callback = cfg["callback"]
+    for url in (issuer_url, callback):
+        parts = urlsplit(url)
+        if (
+            not parts.hostname
+            or parts.username is not None
+            or parts.query
+            or parts.fragment
+            or not (
+                parts.scheme == "https"
+                or (parts.scheme == "http" and parts.hostname == "127.0.0.1")
+            )
+        ):
+            raise ValueError
+    if urlsplit(callback).path != "/sso/callback":
+        raise ValueError
+    client = cfg["client"]
+    base = issuer_url + "/protocol/openid-connect/"
+    if action == "portalstart":
+        return {
+            "location": base
+            + "auth?"
+            + urlencode(
+                {
+                    "client_id": client,
+                    "response_type": "code",
+                    "redirect_uri": callback,
+                    "scope": "openid",
+                    "state": body["state"],
+                    "code_challenge": body["challenge"],
+                    "code_challenge_method": "S256",
+                }
+            )
+        }
+
+    def post(path, data):
+        response = httpx.post(
+            base + path,
+            data=data,
+            auth=(client, cfg["secret"]),
+            trust_env=False,
+            follow_redirects=False,
+            timeout=1.5,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    if action == "portalexchange":
+        token = post(
+            "token",
+            {
+                "grant_type": "authorization_code",
+                "code": body["code"],
+                "redirect_uri": callback,
+                "code_verifier": body["verifier"],
+            },
+        )["access_token"]
+    else:
+        token = body["token"]
+    info = post("token/introspect", {"token": token, "token_type_hint": "access_token"})
+    aud = info["aud"]
+    if (
+        info["active"] is not True
+        or info["iss"] != issuer_url
+        or info["azp"] != client
+        or not (aud == client or isinstance(aud, list) and client in aud)
+        or info["exp"] <= time.time()
+        or info.get("nbf", 0) > time.time()
+        or info["typ"] != "Bearer"
+    ):
+        raise ValueError
+    user = cfg["subjects"][info["sub"]]
+    if (
+        user["role"] not in ("operator", "reviewer")
+        or user["active"] is not True
+        or not isinstance(info["groups"], list)
+        or not user["group"]
+        or user["group"] not in info["groups"]
+    ):
+        raise ValueError
+    result = {
+        "tenant": str(UUID(user["tenant"])),
+        "id": str(UUID(user["id"])),
+        "role": user["role"],
+        "group": user["group"],
+        "subject": info["sub"],
+    }
+    if action == "portalexchange":
+        result["token"] = token
+    return result

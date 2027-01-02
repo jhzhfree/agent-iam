@@ -38,3 +38,31 @@
 ### V14 归档授权
 
 每个启用归档的资源在 reviewers 中配置至少两位不同审核人。probearchive 与 sendarchive 均要求 first_reviewer 和 reviewer 同时在名单内，且两人与 creator 的 UUID 互不相同。签发和验证均检查当前授权，探测令牌不能用于发送。checkarchive 保留终审人只读查证，兼容历史单人批准的已发送申请。配套升级 EAC 与 Octop V14。
+
+### V16 · Keycloak 企业工作台登录
+
+EDWP 试点通过 Keycloak 授权码、S256 PKCE 和在线令牌内省解析账号。只允许 Core 使用 issue 服务凭证调用 portalstart、portalexchange 和 portalidentity。Keycloak 客户端使用独立的机密客户端密钥，开启标准流程，要求 PKCE S256，关闭密码和隐式流程，精确登记门户回调地址。不要用通配回调地址。
+
+在受保护的 iam.json 中增加 portal 对象，例如下方结构。替换示例域名、密钥、主体及 UUID。issuer 使用完整 realm URL，subject 键必须为该 realm 的稳定 sub，不按邮箱或显示名关联。
+
+```json
+{
+  "issuer": "https://login.example.org/realms/corp",
+  "callback": "https://work.example.org/sso/callback",
+  "client": "edwp",
+  "secret": "<由部署环境注入>",
+  "subjects": {
+    "<Keycloak sub>": {
+      "tenant": "<EDWP 租户 UUID>",
+      "id": "<该员工唯一的 EDWP 用户 UUID>",
+      "role": "operator",
+      "group": "/finance/operators",
+      "active": true
+    }
+  }
+}
+```
+
+配置 Audience 和 Group Membership 映射器，确保内省返回 client 对应的 aud、azp、完整路径数组 groups、iss、sub、exp、typ=Bearer 及 active。每个账号绑定一个租户和一个角色，只支持 operator、reviewer。保留既有审批人的 UUID，禁止同一人员以多个主体参与双人审批。仅本地模拟允许 127.0.0.1 HTTP。生产接入前检查网络与 TLS 信任链，禁止将密钥写入仓库。
+
+停用时将对应映射 active 设置为 false 并原子替换配置，或在 Keycloak 撤销会话并确认内省 inactive。组变更可能需重新签发令牌才能生效。门户逐请求内省，身份漂移或验证失败会注销本地会话。未使用 refresh token。门户退出不终止其他应用的 Keycloak 会话。
