@@ -131,6 +131,84 @@ class QueryGrantTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resolve()
 
+    def test_directory_controls(self):
+        import sqlite3
+
+        tenant = uid()
+        admin = {
+            "id": uid(),
+            "tenant": tenant,
+            "active": True,
+            "group": "/ops",
+            "role": "operator",
+            "directory_admin": True,
+        }
+        user = admin | {"directory_admin": False, "id": uid()}
+        foreign = user | {"tenant": uid(), "id": uid()}
+        cfg = {
+            "subjects": {"a": admin, "u": user, "f": foreign},
+            "applications": {
+                tenant: {
+                    "akb": {
+                        "active": True,
+                        "url": "https://kb.example.org",
+                        "grants": {"/ops": ["operator"]},
+                    }
+                }
+            },
+        }
+
+        def identity(subject):
+            account = cfg["subjects"][subject]
+            return {
+                "tenant": tenant,
+                "id": account["id"],
+                "subject": subject,
+                "applications": self.auth.portal_apps(cfg, account),
+            }
+
+        def current(subject):
+            return self.auth.controls("portalidentity", {}, cfg, identity(subject))
+
+        with self.assertRaises(sqlite3.Error):
+            current("a")
+        with sqlite3.connect(self.auth.policy.with_name("portal-controls.db")) as db:
+            db.executescript(Path(__file__).with_name("portal-controls.sql").read_text())
+
+        def change(**fields):
+            body = {
+                "expected": current("a"),
+                "change": {
+                    "id": user["id"],
+                    "scope": "akb",
+                    "reason": "leave",
+                    "version": 0,
+                    "suspended": True,
+                }
+                | fields,
+            }
+            return self.auth.controls("portalcontrol", body, cfg, identity("a"))
+
+        for fields in (
+            {"id": foreign["id"]},
+            {"id": admin["id"]},
+            {"scope": "gateway"},
+            {"reason": " "},
+        ):
+            with self.assertRaises(ValueError):
+                change(**fields)
+        before = current("u")
+        result = change()
+        self.assertEqual(len(result["accounts"]), 2)
+        self.assertEqual(len(result["history"]), 1)
+        self.assertEqual(current("u")["applications"], {})
+        with self.assertRaises(HTTPException) as stale:
+            change(suspended=False)
+        self.assertEqual(stale.exception.status_code, 409)
+        change(suspended=False, version=1)
+        self.assertEqual(before["applications"], current("u")["applications"])
+        self.assertNotEqual(before["access_epoch"], current("u")["access_epoch"])
+
     def test_application_boundaries(self):
         tenant = uid()
         user = {"group": "/ops", "role": "operator", "tenant": tenant}

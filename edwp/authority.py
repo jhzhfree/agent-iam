@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import sqlite3
 import time
 from pathlib import Path
 from uuid import UUID
@@ -95,6 +96,8 @@ def decide(action: str, body: dict, authorization: str = Header(default="")):
             "portalstart",
             "portalexchange",
             "portalidentity",
+            "portaldirectory",
+            "portalcontrol",
             "issue",
             "verify",
             "confirm",
@@ -168,6 +171,7 @@ def decide(action: str, body: dict, authorization: str = Header(default="")):
             raise ValueError
         return {"active": True}
     except (
+        sqlite3.Error,
         httpx.HTTPError,
         jwt.InvalidTokenError,
         KeyError,
@@ -334,6 +338,10 @@ def portal(action, body, cfg):
         "subject": info["sub"],
     }
     result["applications"] = portal_apps(cfg, result)
+    if cfg.get("controls") is True:
+        result = controls(action, body, cfg, result)
+    elif action in ("portaldirectory", "portalcontrol"):
+        raise ValueError
     if action == "portalexchange":
         result["token"] = token
     return result
@@ -363,3 +371,96 @@ def portal_apps(cfg, identity):
             raise ValueError
         apps[name] = url
     return apps
+
+
+def effective_controls(db, tenant, target):
+    changes = db.execute(
+        """select scope, suspended, max(seq) as version from access_changes
+           where tenant=? and target=? group by scope""",
+        (tenant, target),
+    ).fetchall()
+    return [r["scope"] for r in changes if r["suspended"]], max(
+        (r["version"] for r in changes), default=0
+    )
+
+
+def directory(db, cfg, tenant):
+    rows = []
+    seen = set()
+    for user in cfg["subjects"].values():
+        if user["tenant"] != tenant:
+            continue
+        target = str(UUID(user["id"]))
+        if target in seen:
+            raise ValueError
+        seen.add(target)
+        group = cfg["assignments"][tenant][user["assignment"]] if "assignment" in user else user
+        blocked, version = effective_controls(db, tenant, target)
+        apps = portal_apps(cfg, {"tenant": tenant, "group": group["group"], "role": group["role"]})
+        rows.append(
+            {
+                "id": target,
+                "group": group["group"],
+                "role": group["role"],
+                "admin": user.get("directory_admin") is True,
+                "enabled": user["active"] is True and group["active"] is True,
+                "from": user.get("valid_from"),
+                "until": user.get("valid_until"),
+                "apps": list(apps),
+                "blocked": blocked,
+                "version": version,
+            }
+        )
+    return sorted(rows, key=lambda r: (r["group"], r["id"]))
+
+
+def controls(action, body, cfg, identity):
+    from contextlib import closing
+
+    tenant = identity["tenant"]
+    actor = identity["id"]
+    admin = cfg["subjects"][identity["subject"]].get("directory_admin") is True
+    path = policy.resolve().with_name("portal-controls.db")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=2)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE" if action == "portalcontrol" else "BEGIN")
+        blocked, epoch = effective_controls(db, tenant, actor)
+        if "account" in blocked:
+            raise ValueError
+        for scope in blocked:
+            identity["applications"].pop(scope, None)
+        identity.update(directory_admin=admin, access_epoch=epoch)
+        if action not in ("portaldirectory", "portalcontrol"):
+            return identity
+        if not admin or body["expected"] != identity:
+            raise ValueError
+        rows = directory(db, cfg, tenant)
+        if action == "portalcontrol":
+            q = body["change"]
+            target = next((r for r in rows if r["id"] == q["id"]), None)
+            if not target or target["admin"] or target["id"] == actor:
+                raise ValueError
+            scope = q["scope"]
+            reason = q["reason"]
+            if (
+                scope not in ["account", *target["apps"]]
+                or type(q["suspended"]) is not bool
+                or not isinstance(reason, str)
+                or not 1 <= len(reason.strip()) <= 200
+            ):
+                raise ValueError
+            if q["version"] != target["version"] or q["suspended"] == (scope in target["blocked"]):
+                raise HTTPException(409, "stale directory")
+            db.execute(
+                """insert into access_changes(tenant,actor,target,scope,suspended,reason)
+                        values (?,?,?,?,?,?)""",
+                (tenant, actor, target["id"], scope, q["suspended"], reason.strip()),
+            )
+            rows = directory(db, cfg, tenant)
+        history = db.execute(
+            """select actor,target,scope,suspended,reason,created,seq from access_changes
+                     where tenant=? order by seq desc limit 30""",
+            (tenant,),
+        ).fetchall()
+        db.commit()
+        return {"accounts": rows, "history": [dict(r) for r in history]}
