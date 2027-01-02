@@ -34,3 +34,7 @@
 ```
 
 控制面在审批后通过 /v1/archivegrant 签发 30 秒令牌，EAC 通过 /v1/archiveverify 再查策略及绑定。归档和查证使用不同受众，令牌绑定申请、运行、成果摘要、路由及审批双方。IAM 信任控制面提供的审批记录，须保护签发服务凭证。移除规则或停用主体也会阻断后续结果查证，变更前请核对未结申请。
+
+### V14 归档授权
+
+每个启用归档的资源在 reviewers 中配置至少两位不同审核人。probearchive 与 sendarchive 均要求 first_reviewer 和 reviewer 同时在名单内，且两人与 creator 的 UUID 互不相同。签发和验证均检查当前授权，探测令牌不能用于发送。checkarchive 保留终审人只读查证，兼容历史单人批准的已发送申请。配套升级 EAC 与 Octop V14。

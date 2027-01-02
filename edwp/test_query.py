@@ -93,13 +93,14 @@ class QueryGrantTest(unittest.TestCase):
             "digest": "a" * 64,
             "creator": uid(),
             "reviewer": uid(),
+            "first_reviewer": uid(),
             "route": route,
         }
         rule["archives"] = {
             "TICKETS": {
                 "route": route,
                 "operators": [ctx["creator"]],
-                "reviewers": [ctx["reviewer"]],
+                "reviewers": [ctx["reviewer"], ctx["first_reviewer"]],
             }
         }
         self.auth.policy.write_text(json.dumps(settings))
@@ -108,6 +109,12 @@ class QueryGrantTest(unittest.TestCase):
             key = settings["issue" if action == "archivegrant" else "verify"]
             return self.auth.decide(action, {"context": context, "token": token}, "Bearer " + key)
 
+        for first in (ctx["reviewer"], ctx["creator"], uid()):
+            with self.assertRaises(HTTPException):
+                invoke("archivegrant", ctx | {"first_reviewer": first})
+        probe = invoke("archivegrant", ctx | {"action": "probearchive"})["token"]
+        with self.assertRaises(HTTPException):
+            invoke("archiveverify", ctx, probe)
         token = invoke("archivegrant", ctx)["token"]
         self.assertTrue(invoke("archiveverify", ctx, token)["active"])
         for change in (

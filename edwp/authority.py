@@ -174,7 +174,7 @@ def archive_grant(action, body, settings):
     if (
         not rule["active"]
         or ctx["resource"] not in rule["resources"]
-        or ctx["action"] not in ("sendarchive", "checkarchive")
+        or ctx["action"] not in ("sendarchive", "checkarchive", "probearchive")
         or permit["route"] != ctx["route"]
         or ctx["creator"] not in permit["operators"]
         or ctx["reviewer"] not in permit["reviewers"]
@@ -183,6 +183,14 @@ def archive_grant(action, body, settings):
         raise ValueError
     for name in ("request", "run", "tenant_id", "principal", "creator", "reviewer"):
         UUID(ctx[name])
+    # Historical submissions remain eligible for read-only receipt lookup.
+    if ctx["action"] != "checkarchive":
+        first = ctx["first_reviewer"]
+        if (
+            first not in permit["reviewers"]
+            or len({UUID(first), UUID(ctx["reviewer"]), UUID(ctx["creator"])}) != 3
+        ):
+            raise ValueError
     key = settings["archive_signing"]
     if len(key) < 32 or key in (settings["signing"], settings["verify"], settings["issue"]):
         raise ValueError
