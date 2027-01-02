@@ -244,12 +244,24 @@ class QueryGrantTest(unittest.TestCase):
                 "portalrequests", {"expected": current(name), "change": change}, cfg, identity(name)
             )
 
+        def permission():
+            result = self.auth.controls(
+                "portaldirectory", {"expected": current("admin")}, cfg, identity("admin")
+            )
+            self.assertEqual(len(result["accounts"]), 2)
+            self.assertNotIn("example.org", json.dumps(result))
+            return next(r for r in result["accounts"] if r["id"] == user["id"])["permissions"][
+                "akb"
+            ]["state"]
+
+        self.assertEqual(permission(), "ELIGIBLE")
         apply = {"op": "apply", "reason": "lookup", "hours": 1, "app": "akb"}
         with self.assertRaises(ValueError):
             request("admin", **apply)
         with self.assertRaises(ValueError):
             request("user", **(apply | {"app": "iam"}))
         row = request("user", **apply)["rows"][0]
+        self.assertEqual(permission(), "PENDING")
         decision = {"op": "approve", "id": row["id"], "reason": "reviewed"}
         with self.assertRaises(HTTPException):
             request("user", **apply)
@@ -267,12 +279,15 @@ class QueryGrantTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             request("foreign", **decision)
         entry["url"] = "https://other.example.org"
+        self.assertEqual(permission(), "STALE")
         with self.assertRaises(HTTPException):
             request("admin", **decision)
         entry["url"] = "https://kb.example.org"
         approved = request("admin", **decision)["rows"][0]
+        self.assertEqual(permission(), "APPROVED")
         self.assertEqual(current("user")["applications"], {"akb": entry["url"]})
         with patch.object(self.auth.time, "time", return_value=approved["expires"]):
+            self.assertEqual(permission(), "ELIGIBLE")
             self.assertEqual(current("user")["applications"], {})
             self.assertEqual(request("user")["rows"][0]["state"], "EXPIRED")
         row = request("user", **apply)["rows"][0]
@@ -298,6 +313,7 @@ class QueryGrantTest(unittest.TestCase):
             cfg,
             identity("admin"),
         )
+        self.assertEqual(permission(), "BLOCKED")
         records = request("admin")["rows"]
         self.assertEqual(next(r for r in records if r["id"] == row["id"])["state"], "REVOKED")
         self.auth.controls(
@@ -316,6 +332,30 @@ class QueryGrantTest(unittest.TestCase):
             identity("admin"),
         )
         self.assertEqual(request("user")["available"], ["akb"])
+
+        for version, suspended in ((2, True), (3, False)):
+            self.auth.controls(
+                "portalcontrol",
+                {
+                    "expected": current("admin"),
+                    "change": {
+                        "id": user["id"],
+                        "scope": "akb",
+                        "suspended": suspended,
+                        "reason": "check",
+                        "version": version,
+                    },
+                },
+                cfg,
+                identity("admin"),
+            )
+            if suspended:
+                self.assertEqual(permission(), "BLOCKED")
+                self.assertEqual(request("user")["available"], [])
+                with self.assertRaises(ValueError):
+                    request("user", **apply)
+            else:
+                self.assertEqual(permission(), "ELIGIBLE")
 
     def test_application_boundaries(self):
         tenant = uid()

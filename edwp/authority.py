@@ -388,7 +388,16 @@ def effective_controls(db, tenant, target):
 def directory(db, cfg, tenant):
     rows = []
     seen = set()
-    for user in cfg["subjects"].values():
+    now = int(time.time())
+    requests = {}
+    if cfg.get("requests") is True:
+        for item in db.execute(
+            """select applicant,app,binding,state,expires from portal_requests
+            where tenant=? and state in ('PENDING','APPROVED') and expires>?""",
+            (tenant, now),
+        ):
+            requests.setdefault(item["applicant"], {})[item["app"]] = item
+    for subject, user in cfg["subjects"].items():
         if user["tenant"] != tenant:
             continue
         target = str(UUID(user["id"]))
@@ -397,14 +406,50 @@ def directory(db, cfg, tenant):
         seen.add(target)
         group = cfg["assignments"][tenant][user["assignment"]] if "assignment" in user else user
         blocked, version = effective_controls(db, tenant, target)
-        apps = portal_apps(cfg, {"tenant": tenant, "group": group["group"], "role": group["role"]})
+        identity = {
+            "tenant": tenant,
+            "id": target,
+            "subject": subject,
+            "group": group["group"],
+            "role": group["role"],
+        }
+        apps = portal_apps(cfg, identity)
+        eligible = (
+            eligible_apps(cfg, identity)
+            if cfg.get("requests") is True and user.get("directory_admin") is not True
+            else {}
+        )
+        enabled = user["active"] is True and group["active"] is True
+        usable = (
+            enabled
+            and "account" not in blocked
+            and user.get("valid_from", 0) <= now < user.get("valid_until", float("inf"))
+        )
+        permissions = {name: {"state": "BASE"} for name in apps}
+        permissions.update({name: {"state": "ELIGIBLE"} for name in eligible})
+        for name, item in requests.get(target, {}).items():
+            if name in apps:
+                continue
+            matches = name in eligible and item["binding"] == request_binding(
+                identity, version, name, eligible
+            )
+            permissions[name] = {
+                "state": item["state"] if matches else "STALE",
+                "expires": item["expires"],
+            }
+        for name in permissions:
+            if not usable or name in blocked:
+                permissions[name] = {"state": "BLOCKED"}
         rows.append(
             {
                 "id": target,
                 "group": group["group"],
                 "role": group["role"],
                 "admin": user.get("directory_admin") is True,
-                "enabled": user["active"] is True and group["active"] is True,
+                "enabled": enabled,
+                "assignment": user.get("assignment"),
+                "eligible": list(eligible),
+                "permissions": permissions,
                 "from": user.get("valid_from"),
                 "until": user.get("valid_until"),
                 "apps": list(apps),
@@ -461,7 +506,7 @@ def controls(action, body, cfg, identity):
             scope = q["scope"]
             reason = q["reason"]
             if (
-                scope not in ["account", *target["apps"]]
+                scope not in ["account", *target["apps"], *target["eligible"]]
                 or type(q["suspended"]) is not bool
                 or not isinstance(reason, str)
                 or not 1 <= len(reason.strip()) <= 200
