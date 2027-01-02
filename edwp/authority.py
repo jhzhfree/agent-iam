@@ -307,6 +307,17 @@ def portal(action, body, cfg):
     ):
         raise ValueError
     user = cfg["subjects"][info["sub"]]
+    now = time.time()
+    if not user.get("valid_from", 0) <= now < user.get("valid_until", float("inf")):
+        raise ValueError
+    # Group assignments and direct grants are mutually exclusive.
+    if "assignment" in user:
+        if "group" in user or "role" in user:
+            raise ValueError
+        assignment = cfg["assignments"][user["tenant"]][user["assignment"]]
+        if assignment["active"] is not True:
+            raise ValueError
+        user = user | {"group": assignment["group"], "role": assignment["role"]}
     if (
         user["role"] not in ("operator", "reviewer")
         or user["active"] is not True
@@ -322,6 +333,33 @@ def portal(action, body, cfg):
         "group": user["group"],
         "subject": info["sub"],
     }
+    result["applications"] = portal_apps(cfg, result)
     if action == "portalexchange":
         result["token"] = token
     return result
+
+
+def portal_apps(cfg, identity):
+    """Return only fixed launch URLs granted to this tenant, exact group and role."""
+    import re
+    from urllib.parse import urlsplit
+
+    apps = {}
+    directory = cfg.get("applications", {}).get(identity["tenant"], {})
+    for name in ("iam", "akb", "eac", "gateway"):
+        entry = directory.get(name)
+        if not entry or entry.get("active") is not True:
+            continue
+        roles = entry["grants"].get(identity["group"])
+        if not isinstance(roles, list) or identity["role"] not in roles:
+            continue
+        url = entry["url"]
+        if not isinstance(url, str) or not re.fullmatch(
+            r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[a-zA-Z0-9._~/-]*)?", url
+        ):
+            raise ValueError
+        parts = urlsplit(url)
+        if not parts.hostname or parts.port == 0 or ".." in parts.path or "//" in parts.path:
+            raise ValueError
+        apps[name] = url
+    return apps

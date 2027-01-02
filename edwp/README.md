@@ -66,3 +66,30 @@ EDWP 试点通过 Keycloak 授权码、S256 PKCE 和在线令牌内省解析账�
 配置 Audience 和 Group Membership 映射器，确保内省返回 client 对应的 aud、azp、完整路径数组 groups、iss、sub、exp、typ=Bearer 及 active。每个账号绑定一个租户和一个角色，只支持 operator、reviewer。保留既有审批人的 UUID，禁止同一人员以多个主体参与双人审批。仅本地模拟允许 127.0.0.1 HTTP。生产接入前检查网络与 TLS 信任链，禁止将密钥写入仓库。
 
 停用时将对应映射 active 设置为 false 并原子替换配置，或在 Keycloak 撤销会话并确认内省 inactive。组变更可能需重新签发令牌才能生效。门户逐请求内省，身份漂移或验证失败会注销本地会话。未使用 refresh token。门户退出不终止其他应用的 Keycloak 会话。
+
+### V17 · 租户组授权、有效期和应用目录
+
+下面的配置片段合并到 V16 的 portal 对象中。替换租户与用户标识并保留原有客户端配置。只在独立 HTTPS 主机上部署受信任的目标应用，使用固定首页地址，不配置跳转服务或带参数的地址。
+
+```json
+{
+  "subjects": {
+    "<sub>": {"tenant":"<tenant-uuid>","id":"<actor-uuid>","active":true,"assignment":"ops"}
+  },
+  "assignments": {
+    "<tenant-uuid>": {
+      "ops":{"active":true,"group":"/finance/operators","role":"operator"}
+    }
+  },
+  "applications": {
+    "<tenant-uuid>": {
+      "akb":{"active":true,"url":"https://kb.example.org/workspace","grants":{"/finance/operators":["operator"]}},
+      "gateway":{"active":true,"url":"https://gateway.example.org/","grants":{"/finance/reviewers":["reviewer"]}}
+    }
+  }
+}
+```
+
+主体选择 assignment 或直接配置 group 和 role，两种方式互斥。每个主体仍需显式登记，在线内省返回的组路径须精确匹配。用户可选 valid_from、valid_until（Unix 秒，开始含，结束不含）。停用主体或组授权时将对应 active 设为 false。每次请求重新检查策略。角色、组、租户或获准应用发生变化时原会话失效，需重新登录。已签发令牌内组信息的更新仍取决于 Keycloak。
+
+目录支持 iam、akb、eac、gateway。未明确授权时默认不展示。入口权限只控制门户导航，不能替代目标应用授权。配置修改需经过管理员复核并原子替换。错误的已授权 URL 会导致该账号身份校验失败。回滚时恢复上一份受保护的策略文件。

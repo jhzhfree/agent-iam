@@ -117,9 +117,45 @@ class QueryGrantTest(unittest.TestCase):
             ):
                 with self.assertRaises((KeyError, ValueError)):
                     resolve(**change)
+            user = cfg["subjects"][subject]
+            for change in (
+                {"valid_until": 0},
+                {"valid_from": time.time() + 600},
+                {"active": False},
+            ):
+                cfg["subjects"][subject] = user | change
+                with self.assertRaises(ValueError):
+                    resolve()
+            cfg["subjects"][subject] = user
             cfg["subjects"][subject]["role"] = "worker"
             with self.assertRaises(ValueError):
                 resolve()
+
+    def test_application_boundaries(self):
+        tenant = uid()
+        user = {"group": "/ops", "role": "operator", "tenant": tenant}
+        entry = {
+            "url": "https://kb.example.org/work",
+            "active": True,
+            "grants": {"/ops": ["operator"]},
+        }
+        cfg = {"applications": {tenant: {"akb": entry}}}
+        self.assertEqual(self.auth.portal_apps(cfg, user), {"akb": entry["url"]})
+        for change in ({"tenant": uid()}, {"group": "/ops/dev"}, {"role": "reviewer"}):
+            self.assertEqual(self.auth.portal_apps(cfg, user | change), {})
+        entry["active"] = False
+        self.assertEqual(self.auth.portal_apps(cfg, user), {})
+        entry["active"] = True
+        for url in (
+            "http://kb.example.org",
+            "https://a@b.org",
+            "https://kb.org/?token=x",
+            "https://kb.org/../admin",
+            "javascript:alert(1)",
+        ):
+            entry["url"] = url
+            with self.assertRaises(ValueError):
+                self.auth.portal_apps(cfg, user)
 
     def test_archive_scope_and_revocation(self):
         settings = json.loads(self.auth.policy.read_text())
